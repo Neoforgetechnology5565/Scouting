@@ -17,7 +17,7 @@ pytest
 | search | Google Programmable Search API | `GOOGLE_CSE_KEY`, `GOOGLE_CSE_CX` |
 | maps | Google Maps Platform Places | `GOOGLE_MAPS_KEY` |
 | reviews | Trustpilot API | `TRUSTPILOT_API_KEY` |
-| gmail | your own mailbox, read-only OAuth | `GMAIL_ACCESS_TOKEN` |
+| gmail | one or more of your mailboxes, read-only OAuth | `GOOGLE_OAUTH_CLIENT_ID/SECRET`, then visit `/auth/google/login` per mailbox |
 | opportunities | public RSS/Atom job & tender feeds | `OPPORTUNITY_FEEDS` |
 
 Social media (Facebook/Instagram/LinkedIn) is deliberately **not scraped**; add leads you

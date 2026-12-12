@@ -19,6 +19,7 @@ ul{margin:6px 0 0;padding-left:18px;color:#444}
 <header><h1>NeoForge Scouting Dashboard</h1>
 <select id="status"><option value="">All statuses</option><option>new</option><option>contacted</option><option>qualified</option><option>won</option><option>lost</option><option>ignored</option></select>
 <input id="min" type="number" placeholder="Min score" style="width:100px">
+<a href="/auth/google/login" style="color:#fff">+ Connect Gmail</a>
 <button class="p" id="run">Run scouts now</button></header>
 <main><div class="cards" id="stats"></div><div id="scouts" class="meta" style="margin-bottom:12px"></div><div id="leads"></div></main>
 <script>
@@ -26,7 +27,7 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 async function load(){
   const [st,sc]=await Promise.all([fetch('/api/stats').then(r=>r.json()),fetch('/api/scouts').then(r=>r.json())]);
   stats.innerHTML=[['Total',st.total],['Hot leads',st.hot],...Object.entries(st.by_status)].map(([k,v])=>`<div class="card">${esc(k)}<b>${esc(v)}</b></div>`).join('');
-  scouts.textContent='Scouts: '+Object.entries(sc).map(([k,v])=>k+' ('+v+')').join(' · ');
+  const gm=await fetch('/api/gmail/accounts').then(r=>r.json());scouts.textContent='Mailboxes: '+(gm.accounts.join(', ')||'none')+' | Scouts: '+Object.entries(sc).map(([k,v])=>k+' ('+v+')').join(' · ');
   const q=new URLSearchParams({min_score:min.value||0});if(status.value)q.set('status',status.value);
   const ls=await fetch('/api/leads?'+q).then(r=>r.json());
   leads.innerHTML=ls.map(l=>`<div class="lead"><div class="score ${l.score>=75?'hot':l.score>=50?'warm':'cold'}">${l.score}</div><div style="flex:1">

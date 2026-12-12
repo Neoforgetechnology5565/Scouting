@@ -40,3 +40,28 @@ def test_run_skips_unconfigured(client):
 def test_parse_rss():
     xml = "<rss><channel><item><title>RFP: ANPR</title><link>http://a/b</link><description>d</description></item></channel></rss>"
     assert parse_feed(xml)[0]["url"] == "http://a/b"
+
+
+def test_gmail_oauth_flow(client, monkeypatch):
+    from app import gmail_auth
+    monkeypatch.delenv("GMAIL_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("GOOGLE_OAUTH_CLIENT_ID", raising=False)
+    assert client.get("/auth/google/login", follow_redirects=False).status_code == 503
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "cid")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "sec")
+    r = client.get("/auth/google/login", follow_redirects=False)
+    assert r.status_code in (302, 307) and "gmail.readonly" in r.headers["location"]
+    assert client.get("/auth/google/callback?code=x&state=bad").status_code == 400
+
+    state = r.headers["location"].split("state=")[1].split("&")[0]
+    monkeypatch.setattr(gmail_auth, "exchange_code", lambda c: gmail_auth_store("a@b.com"))
+    def gmail_auth_store(email):
+        from app import db
+        con = db.connect()
+        con.execute("INSERT INTO gmail_accounts(email,refresh_token) VALUES(?,?)", (email, "rt"))
+        con.commit(); con.close()
+    assert client.get(f"/auth/google/callback?code=x&state={state}",
+                      follow_redirects=False).status_code in (302, 307)
+    assert client.get("/api/gmail/accounts").json()["accounts"] == ["a@b.com"]
+    assert client.delete("/api/gmail/accounts/a@b.com").status_code == 200
+    assert client.get("/api/gmail/accounts").json()["accounts"] == []

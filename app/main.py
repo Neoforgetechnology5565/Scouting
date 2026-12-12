@@ -5,10 +5,10 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import config, db
+from . import config, db, gmail_auth
 from .pipeline import run_scouts
 from .scoring import score_lead
 from .scouts import SCOUTS
@@ -135,3 +135,35 @@ def stats():
              "SELECT status,COUNT(*) FROM leads GROUP BY status")}}
     con.close()
     return d
+
+
+@app.get("/auth/google/login")
+def google_login():
+    if not gmail_auth.oauth_configured():
+        raise HTTPException(503, "Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET")
+    return RedirectResponse(gmail_auth.login_url())
+
+
+@app.get("/auth/google/callback")
+def google_callback(code: str | None = None, state: str = "", error: str | None = None):
+    if error or not code:
+        raise HTTPException(400, f"Google sign-in failed: {error or 'no code'}")
+    if not gmail_auth.consume_state(state):
+        raise HTTPException(400, "Invalid or expired state; start again at /auth/google/login")
+    try:
+        gmail_auth.exchange_code(code)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return RedirectResponse("/")
+
+
+@app.get("/api/gmail/accounts")
+def gmail_accounts():
+    return {"accounts": gmail_auth.accounts(), "oauth_configured": gmail_auth.oauth_configured()}
+
+
+@app.delete("/api/gmail/accounts/{email}")
+def gmail_disconnect(email: str):
+    if not gmail_auth.disconnect(email):
+        raise HTTPException(404)
+    return {"disconnected": email}
