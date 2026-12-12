@@ -218,7 +218,6 @@ def make_draft(lead_id: int, req: DraftRequest | None = None):
         row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
         if not row:
             raise HTTPException(404)
-<<<<<<< HEAD
         profile = row["profile"]
         if not profile and row["website"]:
             profile = enrich.fetch_profile(row["website"])
@@ -240,16 +239,6 @@ def _draft_row(r) -> dict:
     d = dict(r)
     d["hooks"] = json.loads(d.get("hooks") or "[]")
     return d
-=======
-        try:
-            d = llm.draft_outreach(db.row_to_dict(row))
-        except Exception as e:
-            raise HTTPException(502, f"LLM failed: {e}")
-        cur = con.execute("INSERT INTO drafts(lead_id,subject,body) VALUES(?,?,?)",
-                          (lead_id, d["subject"], d["body"]))
-        con.commit()
-        return {"id": cur.lastrowid, "lead_id": lead_id, "status": "draft", **d}
->>>>>>> origin/main
 
 
 @app.get("/api/drafts")
@@ -282,11 +271,7 @@ def update_draft(draft_id: int, u: DraftUpdate):
                     (u.subject or row["subject"], u.body or row["body"],
                      u.status or row["status"], draft_id))
         con.commit()
-<<<<<<< HEAD
         return _draft_row(con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone())
-=======
-        return dict(con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone())
->>>>>>> origin/main
 
 
 @app.post("/api/leads/import")
@@ -334,7 +319,6 @@ async def search_businesses(req: SearchRequest):
     qualified = await asyncio.to_thread(qualify_pending, con)
     con.close()
     return {"found": len(found), "new": new, "duplicates": dup, "qualified": qualified}
-<<<<<<< HEAD
 
 
 @app.get("/api/system")
@@ -344,5 +328,3 @@ def system():
             "gmail": gmail_auth.accounts(), "oauth_configured": gmail_auth.oauth_configured(),
             "maps": PlacesScout().configured(), "sender_ready": bool(snd["name"] and snd["address"]),
             "scouts": {n: s.configured() for n, s in SCOUTS.items()}}
-=======
->>>>>>> origin/main

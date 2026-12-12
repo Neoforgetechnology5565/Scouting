@@ -124,7 +124,6 @@ def connect():
     return con
 
 
-<<<<<<< HEAD
 MIGRATIONS = {
     "leads": (("rule_score", "INTEGER"), ("ai_score", "INTEGER"), ("ai_summary", "TEXT"),
               ("requirements", "TEXT NOT NULL DEFAULT '[]'"), ("phone", "TEXT"),
@@ -132,11 +131,6 @@ MIGRATIONS = {
     "drafts": (("channel", "TEXT NOT NULL DEFAULT 'email'"),
                ("hooks", "TEXT NOT NULL DEFAULT '[]'")),
 }
-=======
-MIGRATIONS = (("rule_score", "INTEGER"), ("ai_score", "INTEGER"),
-              ("ai_summary", "TEXT"), ("requirements", "TEXT NOT NULL DEFAULT '[]'"),
-              ("phone", "TEXT"), ("email", "TEXT"), ("website", "TEXT"))
->>>>>>> origin/main
 
 
 @contextmanager
