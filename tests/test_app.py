@@ -19,7 +19,7 @@ def client(request, tmp_path, monkeypatch):
         monkeypatch.setenv("DATABASE_URL", PG_URL)
         db._pg_ready.clear()
         con = db.connect()
-        for t in ("drafts", "leads", "gmail_accounts", "runs"):
+        for t in ("drafts", "leads", "gmail_accounts", "runs", "settings"):
             con.execute(f"DROP TABLE IF EXISTS {t} CASCADE")
         con.commit()
         db._pg_ready.clear()
@@ -370,3 +370,120 @@ def test_dotenv_file_is_loaded_without_overriding_real_env(tmp_path, monkeypatch
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                          env={**os.environ, "SCOUT_TEST_B": "from-real-env"}).stdout.split()
     assert out == ["from-file", "from-real-env"]
+
+
+# ---------------- admin settings & social connectors ----------------
+
+@pytest.fixture
+def admin(client, monkeypatch):
+    """Client signed in as admin, with every settings variable restored after the test."""
+    from app import settings
+    for k in settings.FIELDS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("API_KEY", "adminkey123")
+    settings._ORIG.clear()
+    client.headers["x-api-key"] = "adminkey123"
+    return client
+
+
+def test_save_key_masks_it_and_applies_it(admin):
+    r = admin.put("/api/admin/settings", json={"values": {"GEMINI_API_KEY": "AIza-secret-1234"}})
+    assert r.status_code == 200
+    import os
+    assert os.environ["GEMINI_API_KEY"] == "AIza-secret-1234"          # scouts/LLM now see it
+    body = admin.get("/api/admin/settings").text
+    assert "AIza-secret-1234" not in body and "••••1234" in body       # never returned in full
+    assert admin.get("/api/system").json()["llm"] == "gemini"
+
+
+def test_clear_restores_env_value_and_blank_is_ignored(admin, monkeypatch):
+    import os
+    from app import settings
+    monkeypatch.setenv("OPENAI_API_KEY", "from-dotenv-xxxx")
+    settings._ORIG.clear()
+    admin.put("/api/admin/settings", json={"values": {"OPENAI_API_KEY": "ui-key-12345678"}})
+    assert os.environ["OPENAI_API_KEY"] == "ui-key-12345678"
+    admin.put("/api/admin/settings", json={"values": {"OPENAI_API_KEY": "  "}})  # blank = unchanged
+    assert os.environ["OPENAI_API_KEY"] == "ui-key-12345678"
+    admin.put("/api/admin/settings", json={"clear": ["OPENAI_API_KEY"]})
+    assert os.environ["OPENAI_API_KEY"] == "from-dotenv-xxxx"
+
+
+def test_saved_keys_survive_restart(admin, monkeypatch):
+    import os
+    from app import settings
+    admin.put("/api/admin/settings", json={"values": {"YOUTUBE_API_KEY": "yt-key-123456"}})
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    settings._ORIG.clear()
+    settings.load()
+    assert os.environ["YOUTUBE_API_KEY"] == "yt-key-123456"
+
+
+def test_unknown_and_invalid_settings_rejected(admin):
+    assert admin.put("/api/admin/settings", json={"values": {"PATH": "x"}}).status_code == 422
+    assert admin.put("/api/admin/settings", json={"values": {"API_KEY": "short"}}).status_code == 422
+    assert admin.put("/api/admin/settings", json={"values": {"LLM_PROVIDER": "bogus"}}).status_code == 422
+
+
+def test_gpt_key_cannot_touch_admin(admin, monkeypatch):
+    monkeypatch.setenv("GPT_API_KEY", "gptkey12345")
+    h = {"x-api-key": "gptkey12345"}
+    assert admin.get("/api/admin/settings", headers=h).status_code == 403
+    assert admin.put("/api/admin/settings", headers=h, json={"values": {"GEMINI_API_KEY": "x" * 12}}).status_code == 403
+    assert admin.get("/api/social", headers=h).status_code == 403
+
+
+def test_open_app_only_lets_this_computer_change_settings(client, monkeypatch):
+    from app import settings
+    for k in settings.FIELDS:
+        monkeypatch.delenv(k, raising=False)
+    # the test client is not 127.0.0.1, which stands in for another device on the network
+    r = client.put("/api/admin/settings", json={"values": {"GEMINI_API_KEY": "x" * 12}})
+    assert r.status_code == 403 and "API_KEY" in r.json()["detail"]
+
+
+def test_changing_dashboard_password_keeps_you_signed_in(admin):
+    r = admin.put("/api/admin/settings", json={"values": {"API_KEY": "brand-new-pass"}})
+    assert "scout_key=brand-new-pass" in r.headers["set-cookie"]
+
+
+def test_social_connectors_listed_and_scouts_registered(admin, monkeypatch):
+    from app.scouts import SCOUTS
+    names = {c["name"]: c for c in admin.get("/api/social").json()}
+    assert set(names) == {"reddit", "x", "youtube", "linkedin", "facebook", "instagram", "tiktok"}
+    assert names["reddit"]["can_search"] and not names["linkedin"]["can_search"]
+    assert {"reddit", "x", "youtube"} <= set(SCOUTS)
+    assert not SCOUTS["reddit"].configured()
+    monkeypatch.setenv("REDDIT_CLIENT_ID", "a")
+    monkeypatch.setenv("REDDIT_CLIENT_SECRET", "b")
+    assert SCOUTS["reddit"].configured()
+
+
+def test_connection_test_never_leaks_the_key(admin, monkeypatch):
+    import httpx
+    admin.put("/api/admin/settings", json={"values": {"FACEBOOK_ACCESS_TOKEN": "EAAB-super-secret-token"}})
+
+    def fake_get(url, **kw):
+        return httpx.Response(401, json={"error": {"message": "bad token EAAB-super-secret-token"}},
+                              request=httpx.Request("GET", url))
+    monkeypatch.setattr(httpx, "get", fake_get)
+    j = admin.post("/api/admin/test/facebook").json()
+    assert j["ok"] is False and "EAAB-super-secret-token" not in j["message"]
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(200, json={"id": "1"}, request=httpx.Request("GET", url)))
+    assert admin.post("/api/admin/test/facebook").json()["ok"] is True
+    assert admin.post("/api/admin/test/tiktok").json()["ok"] is False   # nothing saved yet
+
+
+def test_social_scouts_turn_posts_into_leads(monkeypatch):
+    import httpx
+    from app.social import SOCIAL
+    monkeypatch.setenv("YOUTUBE_API_KEY", "k")
+    monkeypatch.setenv("X_BEARER_TOKEN", "t")
+    yt = {"items": [{"id": {"videoId": "abc"}, "snippet": {"title": "Revit help", "channelTitle": "Acme", "description": "d"}}]}
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(
+        200, json=yt if "youtube" in url else {"data": [{"id": "9", "text": "Need a BIM modeller"}]},
+        request=httpx.Request("GET", url)))
+    a = SOCIAL["youtube"].search("Revit", ["Revit modelling"], "UK")
+    b = SOCIAL["x"].search("Revit", ["BIM modelling"], "UK")
+    assert a[0]["url"].endswith("watch?v=abc") and a[0]["company"] == "Acme"
+    assert b[0]["url"] == "https://x.com/i/web/status/9"

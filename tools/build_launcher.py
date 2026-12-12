@@ -4,7 +4,7 @@
 
 On Windows the .bat unpacks the app to %USERPROFILE%\\NeoForgeScouting (keeping your .env and
 database on updates), installs Python with winget if it is missing, sets up a virtual
-environment, opens Notepad for settings on first run, starts the app and opens the browser.
+environment, creates default settings (keys are added in the app's Admin page), starts the app and opens the browser.
 """
 import base64
 import io
@@ -42,11 +42,7 @@ if errorlevel 1 goto :fail
 echo [3/4] Settings
 if exist ".env" goto :envok
 copy ".env.example" ".env" >nul
-echo.
-echo  A settings file will open in Notepad. Add your keys, SAVE it, then close Notepad.
-echo  You can leave everything blank for now and add keys later.
-pause
-notepad ".env"
+echo  Keys are added inside the app: open "Admin and keys" in the left menu.
 :envok
 echo [4/4] Starting. Your browser opens in a few seconds.
 start "" /min cmd /c "timeout /t 5 >nul & start http://localhost:8000"
