@@ -1,4 +1,5 @@
 import hashlib
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -122,7 +123,18 @@ def connect():
 
 
 MIGRATIONS = (("rule_score", "INTEGER"), ("ai_score", "INTEGER"),
-              ("ai_summary", "TEXT"), ("requirements", "TEXT NOT NULL DEFAULT '[]'"))
+              ("ai_summary", "TEXT"), ("requirements", "TEXT NOT NULL DEFAULT '[]'"),
+              ("phone", "TEXT"), ("email", "TEXT"), ("website", "TEXT"))
+
+
+@contextmanager
+def session():
+    """A connection that is always closed, even when the request raises."""
+    con = connect()
+    try:
+        yield con
+    finally:
+        con.close()
 
 
 def fingerprint(url: str | None, title: str, company: str | None) -> str:
@@ -133,6 +145,18 @@ def fingerprint(url: str | None, title: str, company: str | None) -> str:
     else:
         key = f"{company or ''}|{title}"
     return hashlib.sha1(re.sub(r"\W+", "", key.lower()).encode()).hexdigest()
+
+
+def insert_lead(con, lead: dict, score: int, reasons: list[str]) -> bool:
+    """Insert unless a duplicate exists. Returns True if saved."""
+    cur = con.execute(
+        "INSERT OR IGNORE INTO leads(fingerprint,source,title,company,url,snippet,category,market,"
+        "contact,phone,email,website,score,reasons) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (fingerprint(lead.get("url"), lead["title"], lead.get("company")), lead["source"],
+         lead["title"], lead.get("company"), lead.get("url"), lead.get("snippet"),
+         lead.get("category"), lead.get("market"), lead.get("contact"), lead.get("phone"),
+         lead.get("email"), lead.get("website"), score, json.dumps(reasons)))
+    return bool(cur.rowcount)
 
 
 def row_to_dict(r: sqlite3.Row) -> dict:

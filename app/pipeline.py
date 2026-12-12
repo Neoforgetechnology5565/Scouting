@@ -11,7 +11,11 @@ log = logging.getLogger("scouting.pipeline")
 
 
 def run_scouts(only: list[str] | None = None, categories: list[str] | None = None) -> dict:
-    con = db.connect()
+    with db.session() as con:
+        return _run(con, only, categories)
+
+
+def _run(con, only, categories) -> dict:
     summary = {"new": 0, "duplicates": 0, "notified": 0, "scouts": {}}
     cats = {c: t for c, t in config.CATEGORIES.items() if not categories or c in categories}
     for name, scout in SCOUTS.items():
@@ -31,15 +35,9 @@ def run_scouts(only: list[str] | None = None, categories: list[str] | None = Non
                     results = []
                 for lead in results:
                     lead.update(source=name, category=category, market=market)
-                    fp = db.fingerprint(lead.get("url"), lead["title"], lead.get("company"))
                     score, reasons = score_lead(lead)
-                    cur = con.execute(
-                        "INSERT OR IGNORE INTO leads(fingerprint,source,title,company,url,snippet,"
-                        "category,market,contact,score,reasons) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                        (fp, name, lead["title"], lead.get("company"), lead.get("url"),
-                         lead.get("snippet"), category, market, lead.get("contact"),
-                         score, json.dumps(reasons)))
-                    if cur.rowcount:
+                    saved = db.insert_lead(con, lead, score, reasons)
+                    if saved:
                         found += 1
                         summary["new"] += 1
                     else:
@@ -50,7 +48,6 @@ def run_scouts(only: list[str] | None = None, categories: list[str] | None = Non
     summary["notified"] = _notify_pending(con)
     con.execute("INSERT INTO runs(summary) VALUES(?)", (json.dumps(summary),))
     con.commit()
-    con.close()
     return summary
 
 
