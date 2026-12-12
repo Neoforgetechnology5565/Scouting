@@ -542,6 +542,6 @@ def test_vercel_refuses_to_run_without_a_database(monkeypatch):
 
 def test_vercel_entry_point_serves_the_app():
     import importlib.util
-    spec = importlib.util.spec_from_file_location("vercel_index", "api/index.py")
+    spec = importlib.util.spec_from_file_location("vercel_index", "index.py")
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
     assert mod.app.title == "NeoForge Technologies"
