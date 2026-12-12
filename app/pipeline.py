@@ -2,7 +2,7 @@
 import json
 import logging
 
-from . import config, db
+from . import config, db, llm
 from .notify import notify
 from .scoring import score_lead
 from .scouts import SCOUTS
@@ -46,6 +46,7 @@ def run_scouts(only: list[str] | None = None, categories: list[str] | None = Non
                         summary["duplicates"] += 1
         summary["scouts"].setdefault(name, f"{found} new leads")
     con.commit()
+    summary["qualified"] = qualify_pending(con)
     summary["notified"] = _notify_pending(con)
     con.execute("INSERT INTO runs(summary) VALUES(?)", (json.dumps(summary),))
     con.commit()
@@ -61,3 +62,30 @@ def _notify_pending(con) -> int:
         con.execute("UPDATE leads SET notified=1 WHERE id=?", (r["id"],))
     con.commit()
     return len(rows)
+
+
+MAX_LLM_PER_RUN = 25
+
+
+def qualify_pending(con, limit: int = MAX_LLM_PER_RUN) -> int:
+    """LLM-qualify new leads; final score = 40% rules + 60% AI. Failures keep the rule score."""
+    if not llm.enabled():
+        return 0
+    n = 0
+    for r in con.execute("SELECT * FROM leads WHERE ai_score IS NULL ORDER BY score DESC LIMIT ?",
+                         (limit,)).fetchall():
+        try:
+            q = llm.qualify(db.row_to_dict(r))
+        except Exception as e:
+            log.warning("LLM qualify failed for lead %s: %s", r["id"], e)
+            continue
+        rule = r["rule_score"] if r["rule_score"] is not None else r["score"]
+        final = round(0.4 * rule + 0.6 * q["ai_score"])
+        reasons = json.loads(r["reasons"]) + [f"AI assessment {q['ai_score']}/100: {q['summary']}"]
+        con.execute("UPDATE leads SET rule_score=?, ai_score=?, ai_summary=?, requirements=?, "
+                    "score=?, reasons=? WHERE id=?",
+                    (rule, q["ai_score"], q["summary"], json.dumps(q["requirements"]), final,
+                     json.dumps(reasons), r["id"]))
+        n += 1
+    con.commit()
+    return n

@@ -21,7 +21,8 @@ ul{margin:6px 0 0;padding-left:18px;color:#444}
 <input id="min" type="number" placeholder="Min score" style="width:100px">
 <a href="/auth/google/login" style="color:#fff">+ Connect Gmail</a>
 <button class="p" id="run">Run scouts now</button></header>
-<main><div class="cards" id="stats"></div><div id="scouts" class="meta" style="margin-bottom:12px"></div><div id="leads"></div></main>
+<main><div class="cards" id="stats"></div>
+<h3>Outreach drafts (nothing is ever sent automatically)</h3><div id="drafts"></div><h3>Leads</h3><div id="scouts" class="meta" style="margin-bottom:12px"></div><div id="leads"></div></main>
 <script>
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function load(){
@@ -33,11 +34,18 @@ async function load(){
   leads.innerHTML=ls.map(l=>`<div class="lead"><div class="score ${l.score>=75?'hot':l.score>=50?'warm':'cold'}">${l.score}</div><div style="flex:1">
   <b>${l.url&&/^https?:/.test(l.url)?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title)}</a>`:esc(l.title)}</b>
   <div class="meta">${esc(l.source)} · ${esc(l.category)} · ${esc(l.market)} ${l.contact?'· '+esc(l.contact):''}</div>
-  <div>${esc(l.snippet)}</div><ul>${l.reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></div>
-  <select data-id="${l.id}">${['new','contacted','qualified','won','lost','ignored'].map(s=>`<option ${s==l.status?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')||'<p>No leads yet. Configure scouts in .env and click “Run scouts now”.</p>';
+  <div>${esc(l.snippet)}</div>${l.ai_summary?`<div class="meta">AI: ${esc(l.ai_summary)}</div>`:''}<ul>${l.reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></div>
+  <button data-draft="${l.id}">Draft outreach</button> <select data-id="${l.id}">${['new','contacted','qualified','won','lost','ignored'].map(s=>`<option ${s==l.status?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')||'<p>No leads yet. Configure scouts in .env and click “Run scouts now”.</p>';
 }
+async function loadDrafts(){
+  const ds=await fetch('/api/drafts').then(r=>r.json());
+  drafts.innerHTML=ds.filter(d=>d.status!='sent'&&d.status!='rejected').map(d=>`<div class="lead"><div style="flex:1"><b>${esc(d.subject)}</b> <span class="meta">(lead ${d.lead_id} · ${esc(d.status)})</span><pre style="white-space:pre-wrap;font:inherit">${esc(d.body)}</pre></div>
+  <div>${d.status=='draft'?`<button data-d="${d.id}" data-s="approved">Approve</button> `:''}${d.status=='approved'?`<button data-d="${d.id}" data-s="sent">Mark sent</button> `:''}<button data-d="${d.id}" data-s="rejected">Reject</button></div></div>`).join('')||'<p class="meta">No drafts.</p>';
+}
+drafts.onclick=e=>{const b=e.target.closest('button[data-d]');if(b)fetch('/api/drafts/'+b.dataset.d,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:b.dataset.s})}).then(loadDrafts)};
+leads.onclick=async e=>{const b=e.target.closest('button[data-draft]');if(!b)return;b.disabled=true;const r=await fetch('/api/leads/'+b.dataset.draft+'/draft',{method:'POST'});if(!r.ok)alert((await r.json()).detail);b.disabled=false;loadDrafts()};
 leads.onchange=e=>fetch('/api/leads/'+e.target.dataset.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:e.target.value})}).then(load);
 status.onchange=min.onchange=load;
 run.onclick=async()=>{run.disabled=true;run.textContent='Scouting…';const r=await fetch('/api/scout/run',{method:'POST'}).then(r=>r.json());alert(JSON.stringify(r.scouts,null,1));run.disabled=false;run.textContent='Run scouts now';load()};
-load();
+load();loadDrafts();
 </script></body></html>

@@ -23,6 +23,17 @@ pytest
 Social media (Facebook/Instagram/LinkedIn) is deliberately **not scraped**; add leads you
 spot with `POST /api/leads`, or write a new `Scout` against an official/partner API.
 
-API: `GET/POST /api/leads`, `PATCH /api/leads/{id}`, `POST /api/scout/run`,
+API: `GET/POST /api/leads`, `POST /api/leads/import`, `/api/drafts`, `PATCH /api/leads/{id}`, `POST /api/scout/run`,
 `GET /api/scouts|stats|profile`. Edit service categories and markets in `app/config.py`.
-Outreach is never sent automatically. Roadmap: LLM qualification, PostgreSQL/Celery, outreach drafts with approval.
+
+## AI qualification and outreach drafts
+Set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY` + `LLM_PROVIDER=openai`). New leads are then
+assessed by the LLM (buying intent, detected requirements, one-line rationale); final score =
+40% rules + 60% AI. If the LLM fails, the rule score is kept. Lead text is treated as untrusted.
+`POST /api/leads/{id}/draft` writes a personalised email draft. Drafts move
+draft → approved → sent **only by your action**; the platform never sends anything.
+`POST /api/leads/import` bulk-adds leads you found by hand (LinkedIn, Facebook, ...).
+
+## Deploy
+`docker compose up -d --build` (uses `.env`; data persists in a volume). CI runs pytest.
+Still SQLite and an in-process scheduler: fine for one user; move to PostgreSQL/Celery if you scale.

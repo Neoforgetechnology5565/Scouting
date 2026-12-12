@@ -65,3 +65,33 @@ def test_gmail_oauth_flow(client, monkeypatch):
     assert client.get("/api/gmail/accounts").json()["accounts"] == ["a@b.com"]
     assert client.delete("/api/gmail/accounts/a@b.com").status_code == 200
     assert client.get("/api/gmail/accounts").json()["accounts"] == []
+
+
+def test_llm_qualify_blends_score_and_drafts_need_approval(client, monkeypatch):
+    from app import llm
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setattr(llm, "complete", lambda p: (
+        '{"ai_score": 90, "summary": "Wants ANPR", "requirements": ["ANPR"]}' if "Assess" in p
+        else '{"subject": "Hello", "body": "Hi there"}'))
+    r = client.post("/api/leads/import", json=[
+        {"title": "Looking for ANPR vendor", "url": "https://l.in/p/1", "source": "linkedin"},
+        {"title": "Looking for ANPR vendor", "url": "https://www.l.in/p/1", "source": "linkedin"}])
+    assert r.json() == {"added": 1, "duplicates": 1, "qualified": 1}
+    lead = client.get("/api/leads").json()[0]
+    assert lead["ai_score"] == 90 and lead["requirements"] == ["ANPR"]
+    assert lead["score"] == round(0.4 * lead["rule_score"] + 54)
+
+    d = client.post(f"/api/leads/{lead['id']}/draft").json()
+    assert d["status"] == "draft"
+    assert client.patch(f"/api/drafts/{d['id']}", json={"status": "sent"}).status_code == 422
+    assert client.patch(f"/api/drafts/{d['id']}", json={"status": "approved"}).status_code == 200
+    assert client.patch(f"/api/drafts/{d['id']}", json={"body": "x"}).status_code == 422
+    assert client.patch(f"/api/drafts/{d['id']}", json={"status": "sent"}).json()["status"] == "sent"
+
+
+def test_llm_failure_keeps_rule_score(client, monkeypatch):
+    from app import llm
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setattr(llm, "complete", lambda p: "not json")
+    r = client.post("/api/leads/import", json=[{"title": "RFP ANPR", "url": "https://z.com/1"}])
+    assert r.json()["qualified"] == 0 and len(client.get("/api/leads").json()) == 1

@@ -8,8 +8,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import config, db, gmail_auth
-from .pipeline import run_scouts
+from . import config, db, gmail_auth, llm
+from .pipeline import qualify_pending, run_scouts
 from .scoring import score_lead
 from .scouts import SCOUTS
 
@@ -167,3 +167,85 @@ def gmail_disconnect(email: str):
     if not gmail_auth.disconnect(email):
         raise HTTPException(404)
     return {"disconnected": email}
+
+
+class DraftUpdate(BaseModel):
+    subject: str | None = None
+    body: str | None = None
+    status: str | None = None
+
+
+# draft -> approved/rejected (by you) -> sent (you mark it after sending it yourself).
+# The platform never sends outreach.
+TRANSITIONS = {"draft": {"approved", "rejected"}, "approved": {"sent", "rejected", "draft"},
+               "rejected": {"draft"}, "sent": set()}
+
+
+@app.post("/api/leads/{lead_id}/draft", status_code=201)
+def make_draft(lead_id: int):
+    if not llm.enabled():
+        raise HTTPException(503, "Set ANTHROPIC_API_KEY or OPENAI_API_KEY")
+    con = db.connect()
+    row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    try:
+        d = llm.draft_outreach(db.row_to_dict(row))
+    except Exception as e:
+        raise HTTPException(502, f"LLM failed: {e}")
+    cur = con.execute("INSERT INTO drafts(lead_id,subject,body) VALUES(?,?,?)",
+                      (lead_id, d["subject"], d["body"]))
+    con.commit()
+    out = {"id": cur.lastrowid, "lead_id": lead_id, "status": "draft", **d}
+    con.close()
+    return out
+
+
+@app.get("/api/drafts")
+def drafts(status: str | None = None):
+    con = db.connect()
+    q, a = "SELECT * FROM drafts", []
+    if status:
+        q, a = q + " WHERE status=?", [status]
+    rows = [dict(r) for r in con.execute(q + " ORDER BY id DESC", a)]
+    con.close()
+    return rows
+
+
+@app.patch("/api/drafts/{draft_id}")
+def update_draft(draft_id: int, u: DraftUpdate):
+    con = db.connect()
+    row = con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    if u.status and u.status != row["status"] and u.status not in TRANSITIONS.get(row["status"], ()):
+        raise HTTPException(422, f"Cannot go from {row['status']} to {u.status}")
+    if row["status"] in ("approved", "sent") and (u.subject or u.body):
+        raise HTTPException(422, "Edit only drafts; set it back to draft first")
+    con.execute("UPDATE drafts SET subject=?, body=?, status=? WHERE id=?",
+                (u.subject or row["subject"], u.body or row["body"],
+                 u.status or row["status"], draft_id))
+    con.commit()
+    out = dict(con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone())
+    con.close()
+    return out
+
+
+@app.post("/api/leads/import")
+def import_leads(leads: list[ManualLead]):
+    """Bulk-add leads you found by hand (e.g. LinkedIn/Facebook posts)."""
+    added = dup = 0
+    con = db.connect()
+    for l in leads:
+        d = l.model_dump()
+        score, reasons = score_lead(d)
+        cur = con.execute(
+            "INSERT OR IGNORE INTO leads(fingerprint,source,title,company,url,snippet,category,"
+            "market,contact,score,reasons) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (db.fingerprint(l.url, l.title, l.company), l.source, l.title, l.company, l.url,
+             l.snippet, l.category, l.market, l.contact, score, json.dumps(reasons)))
+        added, dup = added + cur.rowcount, dup + (1 - cur.rowcount)
+    con.commit()
+    qualified = qualify_pending(con)
+    con.close()
+    return {"added": added, "duplicates": dup, "qualified": qualified}
