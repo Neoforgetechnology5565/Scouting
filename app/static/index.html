@@ -57,6 +57,7 @@ ul.r{margin:6px 0 0;padding-left:18px;color:#3b4a61}
     <button data-v="leads">◎ Leads <span class="n" id="nLeads">0</span></button>
     <button data-v="find">⌕ Find businesses</button>
     <button data-v="outreach">✉ Outreach <span class="n" id="nDrafts">0</span></button>
+    <button data-v="admin">🔑 Admin &amp; keys</button>
     <button data-v="setup">⚙ Setup</button>
   </nav>
   <div class="foot">Nothing is ever sent automatically. You review and send every message yourself.</div>
@@ -100,6 +101,16 @@ ul.r{margin:6px 0 0;padding-left:18px;color:#3b4a61}
     <div id="drafts"></div>
   </section>
 
+  <section id="v-admin" class="hide">
+    <h2>Admin &amp; keys</h2><p class="sub">Add or change every key here. Nothing to edit in files. Saved keys are applied immediately and are never shown again in full.</p>
+    <div id="adminNote"></div>
+    <h3 style="margin:18px 0 8px">Social media</h3>
+    <p class="meta" style="margin:0 0 10px">Reddit, X and YouTube are searched for people asking for services. LinkedIn, Facebook, Instagram and TikTok do not allow public prospect search, so they are connected and verified here, and leads from them are added with <i>Add lead</i> or import.</p>
+    <div class="grid g2" id="adminSocial"></div>
+    <h3 style="margin:22px 0 8px">Everything else</h3>
+    <div class="grid g2" id="adminCore"></div>
+  </section>
+
   <section id="v-setup" class="hide">
     <h2>Setup</h2><p class="sub">What is connected.</p>
     <div class="grid g2" id="setup"></div>
@@ -133,9 +144,9 @@ const patch=(u,b)=>api(u,{method:'PATCH',headers:{'Content-Type':'application/js
 const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),3200)};
 const cls=s=>s>=75?'hot':s>=50?'warm':'cold';
 const safeUrl=u=>/^https?:\/\//i.test(u||'')?u:'#';
-let view='overview',cur=null,channel='email';
+let view='overview',cur=null,channel='email',adminShown=false;
 
-function show(v){view=v;document.querySelectorAll('main>section').forEach(s=>s.classList.toggle('hide',s.id!=='v-'+v));
+function show(v){view=v;if(v!=='admin')adminShown=false;document.querySelectorAll('main>section').forEach(s=>s.classList.toggle('hide',s.id!=='v-'+v));
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));refresh()}
 $('#nav').onclick=e=>{const b=e.target.closest('button');if(b)show(b.dataset.v)};
 
@@ -146,6 +157,7 @@ async function refresh(){
   if(view==='leads')renderLeads(leads);
   if(view==='outreach')renderDrafts(drafts);
   if(view==='setup')setup();
+  if(view==='admin'&&!adminShown){adminShown=true;admin()}
 }
 function overview(st,leads){
   const c=st.by_status||{};
@@ -254,6 +266,50 @@ async function setup(){
    ${row('Sender name + address in signature',s.sender_ready,'set SENDER_NAME and COMPANY_ADDRESS')}
    <div class="tag" style="margin-top:14px">Gmail mailboxes</div>${s.gmail.map(g=>`<div class="row" style="justify-content:space-between;padding:4px 0">${esc(g)}<button class="s" onclick="unlink(this.dataset.e)" data-e="${esc(g)}">Disconnect</button></div>`).join('')||'<p class="meta">None connected.</p>'}
    ${s.oauth_configured?'<a href="/auth/google/login"><button class="p" style="margin-top:8px">+ Connect Gmail</button></a>':'<p class="meta">Set GOOGLE_OAUTH_CLIENT_ID and SECRET to connect Gmail.</p>'}</div>`;
+}
+/* ---- admin: keys + social ---- */
+const SOCIAL_NOTE={};
+async function admin(){
+  let j,soc=[];
+  try{j=await api('/api/admin/settings');soc=await api('/api/social')}
+  catch(e){$('#adminNote').innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(e.message)}</div>`;$('#adminSocial').innerHTML=$('#adminCore').innerHTML='';return}
+  soc.forEach(c=>SOCIAL_NOTE[c.name]=c);
+  $('#adminNote').innerHTML=j.auth_enabled?'':'<div class="card" style="border-color:var(--warn);margin-bottom:10px">No dashboard password is set. This works only on this computer. Set <b>Dashboard password</b> below before you put the platform on the internet.</div>';
+  $('#adminSocial').innerHTML=j.groups.filter(g=>g.kind==='social').map(groupCard).join('');
+  $('#adminCore').innerHTML=j.groups.filter(g=>g.kind==='core').map(groupCard).join('');
+}
+function groupCard(g){
+  const on=g.fields.some(f=>f.set),n=SOCIAL_NOTE[g.id];
+  const inp=f=>{
+    const lab=`<label class="meta" style="display:block;margin:10px 0 3px">${esc(f.label)}${f.help?' · '+esc(f.help):''}</label>`;
+    if(f.choices)return lab+`<select data-k="${f.key}" data-was="${esc(f.value)}" style="width:100%">${f.choices.map(c=>`<option value="${c}" ${c===f.value?'selected':''}>${c||'automatic'}</option>`).join('')}</select>`;
+    if(f.secret)return lab+`<div class="row" style="flex-wrap:nowrap"><input type="password" autocomplete="new-password" data-k="${f.key}" placeholder="${f.set?esc(f.preview)+' saved · type to replace':'Paste key'}" style="flex:1;min-width:0">${f.from_ui?`<button type="button" class="s" onclick="clearKey('${f.key}')">Remove</button>`:''}</div>`;
+    return lab+`<input data-k="${f.key}" data-was="${esc(f.value)}" value="${esc(f.value)}" style="width:100%">`;
+  };
+  return `<div class="card" data-g="${g.id}"><div class="row" style="justify-content:space-between"><b>${esc(g.title)}</b><span class="chip ${on?'g':''}">${on?'saved':'not set'}</span></div>
+    ${g.help?`<div class="meta">${esc(g.help)}</div>`:''}${n?`<div class="meta">${esc(n.note)}</div>`:''}
+    ${g.fields.map(inp).join('')}
+    <div class="row" style="margin-top:12px"><button class="p" onclick="saveGroup('${g.id}')">Save</button>
+    ${g.testable?`<button class="s" onclick="testGroup('${g.id}',this)">Test connection</button>`:''}<span class="meta" data-msg></span></div></div>`;
+}
+async function saveGroup(id){
+  const card=document.querySelector(`[data-g="${id}"]`),values={},clear=[];
+  card.querySelectorAll('[data-k]').forEach(i=>{const v=i.value.trim();
+    if(i.type==='password'){if(v)values[i.dataset.k]=v}
+    else if(v!==i.dataset.was){v?values[i.dataset.k]=v:clear.push(i.dataset.k)}});
+  if(!Object.keys(values).length&&!clear.length){toast('Nothing to save');return}
+  try{await api('/api/admin/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({values,clear})});
+    toast('Saved');adminShown=true;await admin();
+    if(values.API_KEY){$('#login').classList.add('hide')}}catch(e){toast(e.message)}
+}
+async function clearKey(k){
+  if(!confirm('Remove this saved key?'))return;
+  try{await api('/api/admin/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({clear:[k]})});toast('Removed');admin()}catch(e){toast(e.message)}
+}
+async function testGroup(id,b){
+  const m=b.parentElement.querySelector('[data-msg]');b.disabled=true;m.textContent='Testing…';m.style.color='';
+  try{const r=await post('/api/admin/test/'+id);m.textContent=(r.ok?'✓ ':'✗ ')+r.message;m.style.color=r.ok?'var(--ok)':'var(--bad)'}
+  catch(e){m.textContent=e.message;m.style.color='var(--bad)'}b.disabled=false;
 }
 async function unlink(e){await api('/api/gmail/accounts/'+encodeURIComponent(e),{method:'DELETE'});setup()}
 show('overview');

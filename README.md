@@ -78,3 +78,17 @@ is open: use that only on your own computer.
   (run exactly one) and `POST /api/scout/run?background=true` queues a run.
 - Existing SQLite data is not migrated automatically; start fresh on PostgreSQL.
 - CI runs the whole test suite on SQLite and PostgreSQL.
+
+## Admin page: add keys without editing files
+
+Open **Admin & keys** in the sidebar. Every key (AI, Google Maps/Search, Gmail, Trustpilot, Telegram,
+your business details, dashboard password and ChatGPT key) can be pasted, saved and tested there.
+Keys are stored in the database (`settings` table) and applied immediately; a saved key overrides
+`.env`, and **Remove** goes back to the `.env` value. The browser only ever sees `••••` plus the last
+four characters. With no `API_KEY` set, only this computer can change settings.
+
+### Social media
+`app/social/` holds one connector per platform. Reddit, X and YouTube use their official search APIs
+and run as scouts alongside the others. LinkedIn, Facebook, Instagram and TikTok offer no public
+prospect search, so the Admin page stores and verifies their tokens and leads from them are added
+manually or imported. Nothing is scraped and nothing is sent automatically.

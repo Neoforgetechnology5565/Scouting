@@ -2,7 +2,7 @@
 import json
 import logging
 
-from . import config, db, llm
+from . import config, db, llm, settings
 from .notify import notify
 from .scoring import score_lead
 from .scouts import SCOUTS
@@ -11,6 +11,10 @@ log = logging.getLogger("scouting.pipeline")
 
 
 def run_scouts(only: list[str] | None = None, categories: list[str] | None = None) -> dict:
+    try:
+        settings.load()  # pick up keys saved on the Admin page (also inside Celery workers)
+    except Exception:
+        log.exception("could not load saved settings")
     with db.session() as con:
         return _run(con, only, categories)
 

@@ -12,12 +12,14 @@ from fastapi import Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import auth, config, db, enrich, gmail_auth, llm
+from . import auth, config, db, enrich, gmail_auth, llm, settings
+from .social import SOCIAL
 from .pipeline import qualify_pending, run_scouts
 from .scoring import score_lead
 from .scouts import SCOUTS
 from .scouts.places import PlacesScout, search_places
 
+log = logging.getLogger("scouting")
 STATUSES = {"new", "contacted", "qualified", "won", "lost", "ignored"}
 
 
@@ -33,6 +35,10 @@ async def _loop():
 
 @asynccontextmanager
 async def lifespan(app):
+    try:
+        settings.load()  # keys saved on the Admin page
+    except Exception:
+        log.exception("could not load saved settings")
     task = (asyncio.create_task(_loop())
             if config.INTERVAL_MIN > 0 and not celery_enabled() else None)  # Celery beat otherwise
     yield
@@ -422,3 +428,58 @@ def gpt_schema(request: Request):
 def _example(path: str) -> str:
     """Fill {params} with a number so the allow-list regexes can match a schema path."""
     return re.sub(r"\{[^}]+\}", "1", path)
+
+
+# ---------- Admin: keys and social connections ----------
+
+class SettingsUpdate(BaseModel):
+    values: dict[str, str] = {}
+    clear: list[str] = []
+
+
+def _admin_only(request: Request):
+    """Admin pages need the admin key. With no key set the app is open, so only this computer may
+    change settings (otherwise anyone on the network could replace your keys)."""
+    if auth.role_var.get() != "admin":
+        raise HTTPException(403, "Admin only")
+    if not auth.enabled() and auth.client_ip(request) not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "Set API_KEY in the .env file first, then sign in to use Admin "
+                                 "from another device")
+
+
+@app.get("/api/admin/settings")
+def admin_settings(request: Request):
+    """Every setting group with its state. Secret values are masked, never returned."""
+    _admin_only(request)
+    return {"groups": settings.view(), "auth_enabled": auth.enabled()}
+
+
+@app.put("/api/admin/settings")
+def admin_save(body: SettingsUpdate, request: Request):
+    """Save or clear settings. Empty values are ignored; list a key under `clear` to remove it."""
+    _admin_only(request)
+    try:
+        changed = settings.save({k: v for k, v in body.values.items() if v.strip()}, body.clear)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    resp = JSONResponse({"saved": changed})
+    new = body.values.get("API_KEY", "").strip()
+    if new:  # keep this browser signed in after the dashboard password changes
+        secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        resp.set_cookie(auth.COOKIE, new, httponly=True, samesite="lax", secure=secure,
+                        max_age=30 * 86400)
+    return resp
+
+
+@app.post("/api/admin/test/{group}")
+def admin_test(group: str, request: Request):
+    """Check that the saved key for a group really works (makes one small request to that service)."""
+    _admin_only(request)
+    ok, msg = settings.test(group)
+    return {"ok": ok, "message": msg}
+
+
+@app.get("/api/social")
+def social_status(request: Request):
+    _admin_only(request)
+    return [c.info() for c in SOCIAL.values()]
