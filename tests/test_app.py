@@ -254,3 +254,87 @@ def test_error_paths_never_leak_connections(client, monkeypatch):
     assert client.patch("/api/leads/1", json={"status": "nope"}).status_code == 422
     assert client.post("/api/scout/run").status_code == 200
     assert opened and all(t.closed for t in opened), "a request left its DB connection open"
+
+
+@pytest.fixture
+def secured(client, monkeypatch):
+    from app import auth
+    auth._fails.clear()
+    monkeypatch.setenv("API_KEY", "admin-key-0123456789")
+    monkeypatch.setenv("GPT_API_KEY", "gpt-key-0123456789ab")
+    monkeypatch.setenv("PUBLIC_URL", "https://scout.example.com/")
+    return client
+
+
+def H(key):
+    return {"Authorization": f"Bearer {key}"}
+
+
+ADMIN, GPT = "admin-key-0123456789", "gpt-key-0123456789ab"
+
+
+def test_open_when_no_keys(client):
+    assert client.get("/api/leads").status_code == 200
+    assert client.get("/api/system").json()["auth_enabled"] is False
+
+
+def test_login_required_and_three_ways_in(secured):
+    c = secured
+    assert c.get("/api/leads").status_code == 401
+    assert c.get("/api/leads", headers={"Authorization": "Bearer nope"}).status_code == 401
+    assert c.get("/api/leads", headers=H(ADMIN)).status_code == 200
+    assert c.get("/api/leads", headers={"X-API-Key": ADMIN}).status_code == 200
+    for public in ("/", "/healthz", "/openapi.json", "/gpt/openapi.json"):
+        assert c.get(public).status_code == 200, public
+    assert c.post("/api/login", json={"key": "wrong"}).status_code == 401
+    assert c.post("/api/login", json={"key": GPT}).status_code == 401  # GPT key can't use dashboard
+    assert c.post("/api/login", json={"key": ADMIN}).status_code == 200
+    assert c.get("/api/leads").status_code == 200  # cookie now set
+    c.post("/api/logout")
+    c.cookies.clear()
+    assert c.get("/api/leads").status_code == 401
+
+
+def test_repeated_failures_are_throttled(secured):
+    for _ in range(10):
+        assert secured.get("/api/leads", headers=H("bad")).status_code == 401
+    assert secured.get("/api/leads", headers=H(ADMIN)).status_code == 429
+
+
+def test_gpt_key_is_limited_and_never_sees_gmail_data(secured, monkeypatch):
+    from app import llm
+    c = secured
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setattr(llm, "complete", lambda p: '{"subject": "s", "body": "b", "hooks": []}')
+    c.post("/api/leads", headers=H(ADMIN), json={"title": "Secret enquiry", "source": "gmail",
+                                                 "url": "https://mail.google.com/x/1"})
+    c.post("/api/leads", headers=H(ADMIN), json={"title": "Public lead", "source": "maps",
+                                                 "url": "https://pub.test"})
+    c.post("/api/leads/1/draft", headers=H(ADMIN))  # a draft on the gmail lead
+    admin_titles = [x["title"] for x in c.get("/api/leads", headers=H(ADMIN)).json()]
+    assert set(admin_titles) == {"Secret enquiry", "Public lead"}
+    # the GPT key: allowed endpoints work, Gmail lead is invisible everywhere
+    assert [x["title"] for x in c.get("/api/leads", headers=H(GPT)).json()] == ["Public lead"]
+    assert c.get("/api/leads/1", headers=H(GPT)).status_code == 404
+    assert c.get("/api/leads/2", headers=H(GPT)).status_code == 200
+    assert c.patch("/api/leads/1", headers=H(GPT), json={"status": "lost"}).status_code == 404
+    assert c.post("/api/leads/1/draft", headers=H(GPT)).status_code == 404
+    assert c.get("/api/drafts", headers=H(GPT)).json() == []
+    assert c.patch("/api/drafts/1", headers=H(GPT), json={"status": "approved"}).status_code == 404
+    assert c.get("/api/leads/1", headers=H(ADMIN)).json()["status"] == "new"  # untouched
+    # and it can't reach anything else
+    for method, path in [("get", "/api/gmail/accounts"), ("get", "/api/system"),
+                         ("post", "/api/scout/run"), ("get", "/auth/google/login"),
+                         ("delete", "/api/gmail/accounts/a@b.com"), ("get", "/api/profile")]:
+        assert getattr(c, method)(path, headers=H(GPT)).status_code == 403, path
+
+
+def test_gpt_schema_for_custom_gpt_actions(secured):
+    j = secured.get("/gpt/openapi.json").json()
+    assert j["servers"] == [{"url": "https://scout.example.com"}]
+    assert j["openapi"].startswith("3.1")
+    ops = {op["operationId"] for p in j["paths"].values() for op in p.values()}
+    assert ops == {"list_leads", "add_lead", "get_lead", "update_lead", "get_stats", "make_draft",
+                   "list_drafts", "update_draft", "import_leads", "search_businesses"}
+    assert not any("gmail" in p or "auth" in p or "scout" in p for p in j["paths"])
+    assert all(op.get("description") for p in j["paths"].values() for op in p.values())
