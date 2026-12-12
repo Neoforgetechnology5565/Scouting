@@ -487,3 +487,61 @@ def test_social_scouts_turn_posts_into_leads(monkeypatch):
     b = SOCIAL["x"].search("Revit", ["BIM modelling"], "UK")
     assert a[0]["url"].endswith("watch?v=abc") and a[0]["company"] == "Acme"
     assert b[0]["url"] == "https://x.com/i/web/status/9"
+
+
+# ---------------- Vercel / serverless support ----------------
+
+def test_cron_endpoint_needs_secret_and_rotates_categories(client, monkeypatch):
+    from app import config
+    seen = []
+    import app.main as m
+    monkeypatch.setattr(m, "run_scouts", lambda categories=None, only=None: seen.append(categories) or {"new": 0})
+    assert client.get("/api/cron/scout").status_code == 401                     # no secret configured
+    monkeypatch.setenv("CRON_SECRET", "cronsecret99")
+    assert client.get("/api/cron/scout", headers={"authorization": "Bearer nope"}).status_code == 401
+    ok = {"authorization": "Bearer cronsecret99"}
+    assert client.get("/api/cron/scout", headers=ok).status_code == 200
+    with __import__("app.db", fromlist=["db"]).session() as con:               # a finished run advances the rotation
+        con.execute("INSERT INTO runs(summary) VALUES('x')"); con.commit()
+    client.get("/api/cron/scout", headers=ok)
+    cats = list(config.CATEGORIES)
+    assert seen == [[cats[0]], [cats[1]]]
+
+
+def test_cron_is_reachable_even_when_dashboard_password_is_set(admin, monkeypatch):
+    import app.main as m
+    monkeypatch.setattr(m, "run_scouts", lambda **kw: {"new": 0})
+    monkeypatch.setenv("CRON_SECRET", "cronsecret99")
+    r = admin.get("/api/cron/scout", headers={"authorization": "Bearer cronsecret99", "x-api-key": ""})
+    assert r.status_code == 200
+
+
+def test_settings_refresh_picks_up_changes_made_by_another_instance(admin, monkeypatch):
+    import os
+    from app import db, settings
+    settings.load()
+    with db.session() as con:  # "another instance" writes straight to the shared database
+        con.execute("INSERT INTO settings(name,val) VALUES('YOUTUBE_API_KEY','from-other-1234')"); con.commit()
+    settings._last_load = 0
+    settings.ensure_loaded()
+    assert os.environ["YOUTUBE_API_KEY"] == "from-other-1234"
+    with db.session() as con:
+        con.execute("DELETE FROM settings WHERE name='YOUTUBE_API_KEY'"); con.commit()
+    settings._last_load = 0
+    settings.ensure_loaded()
+    assert "YOUTUBE_API_KEY" not in os.environ
+
+
+def test_vercel_refuses_to_run_without_a_database(monkeypatch):
+    from app import db
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        db.connect()
+
+
+def test_vercel_entry_point_serves_the_app():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("vercel_index", "api/index.py")
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    assert mod.app.title == "NeoForge Technologies"

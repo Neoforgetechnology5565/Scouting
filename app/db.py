@@ -105,6 +105,9 @@ def _pg_schema() -> list[str]:
 
 def connect():
     url = os.getenv("DATABASE_URL")
+    if not url and os.getenv("VERCEL"):
+        raise RuntimeError("Vercel has no permanent disk: set DATABASE_URL to a Postgres link "
+                           "(for example a free one from neon.tech)")
     if url:
         con = PgConn(url)
         if url not in _pg_ready:

@@ -93,6 +93,14 @@ and run as scouts alongside the others. LinkedIn, Facebook, Instagram and TikTok
 prospect search, so the Admin page stores and verifies their tokens and leads from them are added
 manually or imported. Nothing is scraped and nothing is sent automatically.
 
+## Hosting on Vercel
+Vercel runs short-lived functions with no permanent disk, so:
+- **`DATABASE_URL` is required** (a free Postgres link from neon.tech; use its *pooled* connection string). The app refuses to start on Vercel without it.
+- Scheduled scouting comes from **Vercel Cron** (`vercel.json`, daily 06:00 UTC). Each call scouts one category, round-robin, so it fits the time limit. Set `CRON_SECRET` (any long random value) so only Vercel can call it.
+- Functions stop after 60 seconds: a "Run all scouts now" click or a big business search may be cut short. Run smaller searches, or use Render/Docker for long jobs.
+
+Steps: Vercel -> Add New -> Project -> import the GitHub repo -> Framework "Other" -> add environment variables `API_KEY`, `DATABASE_URL`, `CRON_SECRET` -> Deploy. Every push to `main` then redeploys automatically. Add the rest of your keys under **Admin & keys** on the deployed site.
+
 ## Free hosting on Render (redeploys on every update)
 1. Push this repo to GitHub (already done). In Render choose **New -> Blueprint** and pick the repo; `render.yaml` sets everything up on the free plan.
 2. When asked, enter `API_KEY` (your dashboard password) and `DATABASE_URL` (a free Postgres link from neon.tech; without it the free disk is wiped on each deploy).

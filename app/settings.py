@@ -6,6 +6,7 @@ wins over .env; clearing it goes back to what .env had. Secret values are never 
 browser: only whether they are set and their last four characters.
 """
 import os
+import time
 
 import httpx
 
@@ -68,6 +69,8 @@ GROUPS = [
 ]
 FIELDS = {f["key"]: f for g in GROUPS for f in g["fields"]}
 _ORIG: dict[str, str | None] = {}   # what the environment (.env) had before we overrode it
+_APPLIED: set[str] = set()          # keys currently overridden from the database
+_last_load = 0.0
 
 
 def _apply(key: str, value: str | None) -> None:
@@ -87,9 +90,26 @@ def stored() -> dict[str, str]:
 
 def load() -> None:
     """Apply saved values to the environment (call at startup and before each scout run)."""
-    for k, v in stored().items():
+    global _last_load
+    now = stored()
+    for k, v in now.items():
         if k in FIELDS:
             _apply(k, v)
+            _APPLIED.add(k)
+    for k in list(_APPLIED - set(now)):  # removed from the database by another instance
+        _apply(k, None)
+        _APPLIED.discard(k)
+    _last_load = time.monotonic()
+
+
+def ensure_loaded(max_age: float = 15.0) -> None:
+    """Re-read saved settings at most every `max_age` seconds. On serverless hosts several
+    instances share one database, so each refreshes from it instead of loading only at startup."""
+    if time.monotonic() - _last_load >= max_age:
+        try:
+            load()
+        except Exception:
+            globals()["_last_load"] = time.monotonic()  # do not hammer a database that is down
 
 
 def save(values: dict[str, str], clear: list[str]) -> list[str]:
@@ -111,8 +131,11 @@ def save(values: dict[str, str], clear: list[str]) -> list[str]:
         con.commit()
     for k in clear:
         _apply(k, None)
+        _APPLIED.discard(k)
     for k, v in values.items():
         _apply(k, v.strip() or None)
+        if v.strip():
+            _APPLIED.add(k)
     return [*values, *clear]
 
 
