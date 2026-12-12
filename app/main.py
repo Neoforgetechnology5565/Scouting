@@ -194,20 +194,18 @@ TRANSITIONS = {"draft": {"approved", "rejected"}, "approved": {"sent", "rejected
 def make_draft(lead_id: int):
     if not llm.enabled():
         raise HTTPException(503, "Set GEMINI_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY")
-    con = db.connect()
-    row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
-    if not row:
-        raise HTTPException(404)
-    try:
-        d = llm.draft_outreach(db.row_to_dict(row))
-    except Exception as e:
-        raise HTTPException(502, f"LLM failed: {e}")
-    cur = con.execute("INSERT INTO drafts(lead_id,subject,body) VALUES(?,?,?)",
-                      (lead_id, d["subject"], d["body"]))
-    con.commit()
-    out = {"id": cur.lastrowid, "lead_id": lead_id, "status": "draft", **d}
-    con.close()
-    return out
+    with db.session() as con:
+        row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        try:
+            d = llm.draft_outreach(db.row_to_dict(row))
+        except Exception as e:
+            raise HTTPException(502, f"LLM failed: {e}")
+        cur = con.execute("INSERT INTO drafts(lead_id,subject,body) VALUES(?,?,?)",
+                          (lead_id, d["subject"], d["body"]))
+        con.commit()
+        return {"id": cur.lastrowid, "lead_id": lead_id, "status": "draft", **d}
 
 
 @app.get("/api/drafts")
@@ -223,21 +221,20 @@ def drafts(status: str | None = None):
 
 @app.patch("/api/drafts/{draft_id}")
 def update_draft(draft_id: int, u: DraftUpdate):
-    con = db.connect()
-    row = con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
-    if not row:
-        raise HTTPException(404)
-    if u.status and u.status != row["status"] and u.status not in TRANSITIONS.get(row["status"], ()):
-        raise HTTPException(422, f"Cannot go from {row['status']} to {u.status}")
-    if row["status"] in ("approved", "sent") and (u.subject or u.body):
-        raise HTTPException(422, "Edit only drafts; set it back to draft first")
-    con.execute("UPDATE drafts SET subject=?, body=?, status=? WHERE id=?",
-                (u.subject or row["subject"], u.body or row["body"],
-                 u.status or row["status"], draft_id))
-    con.commit()
-    out = dict(con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone())
-    con.close()
-    return out
+    with db.session() as con:
+        row = con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        if u.status and u.status != row["status"] and \
+                u.status not in TRANSITIONS.get(row["status"], ()):
+            raise HTTPException(422, f"Cannot go from {row['status']} to {u.status}")
+        if row["status"] in ("approved", "sent") and (u.subject or u.body):
+            raise HTTPException(422, "Edit only drafts; set it back to draft first")
+        con.execute("UPDATE drafts SET subject=?, body=?, status=? WHERE id=?",
+                    (u.subject or row["subject"], u.body or row["body"],
+                     u.status or row["status"], draft_id))
+        con.commit()
+        return dict(con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone())
 
 
 @app.post("/api/leads/import")
