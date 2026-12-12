@@ -118,3 +118,23 @@ def test_celery_task_runs_pipeline(client):
     from app.tasks import run_scouts_task
     res = run_scouts_task.apply().get()  # eager, no broker needed
     assert res["new"] == 0 and "scouts" in res
+
+
+def test_llm_provider_selection_and_gemini_call(monkeypatch):
+    import httpx
+    from app import llm
+    for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "LLM_PROVIDER"):
+        monkeypatch.delenv(k, raising=False)
+    assert not llm.enabled()
+    monkeypatch.setenv("GOOGLE_API_KEY", "g")
+    assert llm.provider() == "gemini" and llm.enabled()
+    seen = {}
+
+    def fake_post(url, **kw):
+        seen.update(url=url, **kw)
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "candidates": [{"content": {"parts": [{"text": '{"ai_score": 70, "summary": "ok"}'}]}}]})
+    monkeypatch.setattr(httpx, "post", fake_post)
+    q = llm.qualify({"title": "t", "source": "s", "snippet": ""})
+    assert q["ai_score"] == 70 and "gemini-2.5-flash:generateContent" in seen["url"]
+    assert seen["headers"]["x-goog-api-key"] == "g"
