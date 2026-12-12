@@ -338,3 +338,35 @@ def test_gpt_schema_for_custom_gpt_actions(secured):
                    "list_drafts", "update_draft", "import_leads", "search_businesses"}
     assert not any("gmail" in p or "auth" in p or "scout" in p for p in j["paths"])
     assert all(op.get("description") for p in j["paths"].values() for op in p.values())
+
+
+def test_blank_llm_model_in_env_file_falls_back_to_default(monkeypatch):
+    """.env.example ships `LLM_MODEL=` blank; that must mean 'use the default', not model ''."""
+    import httpx
+    from app import llm
+    for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LLM_PROVIDER"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setenv("LLM_MODEL", "")
+    seen = {}
+
+    def fake_post(url, **kw):
+        seen["url"] = url
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
+    monkeypatch.setattr(httpx, "post", fake_post)
+    llm.complete("hi")
+    assert "models/gemini-2.5-flash:generateContent" in seen["url"]
+
+
+def test_dotenv_file_is_loaded_without_overriding_real_env(tmp_path, monkeypatch):
+    import subprocess, sys, textwrap
+    (tmp_path / ".env").write_text("SCOUT_TEST_A=from-file\nSCOUT_TEST_B=from-file\n")
+    code = textwrap.dedent(f"""
+        import pathlib
+        from dotenv import load_dotenv
+        load_dotenv(pathlib.Path({str(tmp_path)!r}) / ".env")
+        import os; print(os.environ["SCOUT_TEST_A"], os.environ["SCOUT_TEST_B"])""")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         env={**os.environ, "SCOUT_TEST_B": "from-real-env"}).stdout.split()
+    assert out == ["from-file", "from-real-env"]

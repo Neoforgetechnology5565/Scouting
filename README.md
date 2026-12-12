@@ -6,11 +6,21 @@ AI-assisted lead scouting: independent scouts feed one lead database, each lead 
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env   # set keys for the scouts you want; unconfigured scouts are skipped
-set -a; . ./.env; set +a
+cp .env.example .env   # set keys for the scouts you want; unconfigured scouts are skipped (read automatically)
 uvicorn app.main:app --reload     # dashboard at http://localhost:8000
 pytest
 ```
+
+**Windows (no Docker):** install Python from python.org (tick "Add python.exe to PATH"), then in
+PowerShell inside the project folder:
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy .env.example .env     # edit .env in Notepad
+uvicorn app.main:app
+```
+Open http://localhost:8000. Settings in `.env` are read automatically.
 
 | Scout | Source (official/public only) | Needs |
 |---|---|---|

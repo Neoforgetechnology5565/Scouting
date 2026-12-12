@@ -38,7 +38,7 @@ def enabled() -> bool:
 def complete(prompt: str) -> str:
     p = provider()
     if p == "gemini":
-        model = os.getenv("LLM_MODEL", "gemini-2.5-flash")
+        model = (os.getenv("LLM_MODEL") or "gemini-2.5-flash")
         r = httpx.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             timeout=60, headers={"x-goog-api-key": _gemini_key()},
@@ -50,7 +50,7 @@ def complete(prompt: str) -> str:
     if p == "openai":
         r = httpx.post("https://api.openai.com/v1/chat/completions", timeout=60,
                        headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
-                       json={"model": os.getenv("LLM_MODEL", "gpt-4o-mini"),
+                       json={"model": (os.getenv("LLM_MODEL") or "gpt-4o-mini"),
                              "messages": [{"role": "system", "content": SYSTEM},
                                           {"role": "user", "content": prompt}]})
         r.raise_for_status()
@@ -58,7 +58,7 @@ def complete(prompt: str) -> str:
     r = httpx.post("https://api.anthropic.com/v1/messages", timeout=60,
                    headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"],
                             "anthropic-version": "2023-06-01"},
-                   json={"model": os.getenv("LLM_MODEL", "claude-sonnet-5-5"), "max_tokens": 1000,
+                   json={"model": (os.getenv("LLM_MODEL") or "claude-sonnet-5-5"), "max_tokens": 1000,
                          "system": SYSTEM, "messages": [{"role": "user", "content": prompt}]})
     r.raise_for_status()
     return r.json()["content"][0]["text"]
