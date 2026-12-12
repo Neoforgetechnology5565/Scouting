@@ -11,7 +11,9 @@ uvicorn app.main:app --reload     # dashboard at http://localhost:8000
 pytest
 ```
 
-**Windows, easiest:** install Python (python.org, tick "Add python.exe to PATH"), then double-click `run.bat`. It sets everything up, opens Notepad for your keys on first run, starts the app and opens your browser.
+**Windows, one file:** `python tools/build_launcher.py` writes `dist/NeoForge-Scouting.bat`, a single file with the whole app inside. Double-click it: it installs Python if needed (winget), sets everything up in `%USERPROFILE%\NeoForgeScouting` (your `.env` and data are kept on updates), opens Notepad for your keys on first run, starts the app and opens your browser.
+
+**Windows, from a download:** install Python (python.org, tick "Add python.exe to PATH"), then double-click `run.bat`. It sets everything up, opens Notepad for your keys on first run, starts the app and opens your browser.
 
 **Windows (no Docker), by hand:** install Python from python.org (tick "Add python.exe to PATH"), then in
 PowerShell inside the project folder:
