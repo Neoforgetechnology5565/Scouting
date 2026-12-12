@@ -2,15 +2,17 @@ import asyncio
 import json
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi import Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import config, db, enrich, gmail_auth, llm
+from . import auth, config, db, enrich, gmail_auth, llm
 from .pipeline import qualify_pending, run_scouts
 from .scoring import score_lead
 from .scouts import SCOUTS
@@ -37,7 +39,60 @@ async def lifespan(app):
     if task:
         task.cancel()
 
-app = FastAPI(title="NeoForge Technologies", lifespan=lifespan)
+app = FastAPI(title="NeoForge Technologies", lifespan=lifespan,
+              generate_unique_id_function=lambda route: route.name)
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    if not auth.enabled() or auth.is_public(path):
+        return await call_next(request)
+    ip = auth.client_ip(request)
+    if auth.blocked(ip):
+        return JSONResponse({"detail": "Too many failed attempts; wait a minute"}, 429)
+    role = auth.role_for(auth.extract(request.headers, request.cookies))
+    if not role:
+        auth.record_failure(ip)
+        return JSONResponse({"detail": "Missing or wrong API key"}, 401)
+    if role == "gpt" and not auth.gpt_allowed(request.method, path):
+        return JSONResponse({"detail": "This key is not allowed to do that"}, 403)
+    tok = auth.role_var.set(role)
+    try:
+        return await call_next(request)
+    finally:
+        auth.role_var.reset(tok)
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz():
+    return {"ok": True}
+
+
+class Login(BaseModel):
+    key: str
+
+
+@app.post("/api/login", include_in_schema=False)
+def login(body: Login, request: Request):
+    ip = auth.client_ip(request)
+    if auth.blocked(ip):
+        raise HTTPException(429, "Too many failed attempts; wait a minute")
+    if auth.role_for(body.key) != "admin":
+        auth.record_failure(ip)
+        raise HTTPException(401, "Wrong key")
+    resp = JSONResponse({"ok": True})
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    resp.set_cookie(auth.COOKIE, body.key, httponly=True, samesite="lax", secure=secure,
+                    max_age=30 * 86400)
+    return resp
+
+
+@app.post("/api/logout", include_in_schema=False)
+def logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE)
+    return resp
 
 
 class ManualLead(BaseModel):
@@ -70,8 +125,11 @@ def index():
 
 
 @app.get("/api/leads")
-def leads(min_score: int = 0, status: str | None = None, source: str | None = None):
+def list_leads(min_score: int = 0, status: str | None = None, source: str | None = None):
+    """List saved leads, best score first. Filter by minimum score (0-100), status or source."""
     q, args = "SELECT * FROM leads WHERE score>=?", [min_score]
+    if auth.hide_private():
+        q += " AND source!='gmail'"
     for col, val in (("status", status), ("source", source)):
         if val:
             q += f" AND {col}=?"
@@ -84,6 +142,7 @@ def leads(min_score: int = 0, status: str | None = None, source: str | None = No
 
 @app.post("/api/leads", status_code=201)
 def add_lead(l: ManualLead):
+    """Save one lead you found yourself (title is required; add url, company, phone, email)."""
     d = l.model_dump()
     score, reasons = score_lead(d)
     con = db.connect()
@@ -96,11 +155,12 @@ def add_lead(l: ManualLead):
 
 
 @app.get("/api/leads/{lead_id}")
-def lead_detail(lead_id: int):
+def get_lead(lead_id: int):
+    """One lead in full: contact details, score and reasons, and what their website says."""
     con = db.connect()
     row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
     con.close()
-    if not row:
+    if not row or (auth.hide_private() and row["source"] == "gmail"):
         raise HTTPException(404)
     d = db.row_to_dict(row)
     d["profile"] = row["profile"]
@@ -109,23 +169,23 @@ def lead_detail(lead_id: int):
 
 @app.patch("/api/leads/{lead_id}")
 def update_lead(lead_id: int, u: Update):
+    """Change a lead's status (new, contacted, qualified, won, lost, ignored) or its notes."""
     if u.status and u.status not in STATUSES:
         raise HTTPException(422, f"status must be one of {sorted(STATUSES)}")
-    con = db.connect()
-    if u.status:
-        con.execute("UPDATE leads SET status=? WHERE id=?", (u.status, lead_id))
-    if u.notes is not None:
-        con.execute("UPDATE leads SET notes=? WHERE id=?", (u.notes, lead_id))
-    con.commit()
-    row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
-    con.close()
-    if not row:
-        raise HTTPException(404)
-    return db.row_to_dict(row)
+    with db.session() as con:
+        row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
+        if not row or (auth.hide_private() and row["source"] == "gmail"):
+            raise HTTPException(404)
+        if u.status:
+            con.execute("UPDATE leads SET status=? WHERE id=?", (u.status, lead_id))
+        if u.notes is not None:
+            con.execute("UPDATE leads SET notes=? WHERE id=?", (u.notes, lead_id))
+        con.commit()
+        return db.row_to_dict(con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone())
 
 
 @app.post("/api/scout/run")
-async def run(req: RunRequest | None = None, background: bool = False):
+async def run_scouts_now(req: RunRequest | None = None, background: bool = False):
     req = req or RunRequest()
     if background:
         if not celery_enabled():
@@ -136,7 +196,7 @@ async def run(req: RunRequest | None = None, background: bool = False):
 
 
 @app.get("/api/scouts")
-def scouts():
+def scout_status():
     return {n: ("ready" if s.configured() else "needs credentials") for n, s in SCOUTS.items()}
 
 
@@ -147,7 +207,8 @@ def profile():
 
 
 @app.get("/api/stats")
-def stats():
+def get_stats():
+    """Counts: total leads, hot leads (75+), and breakdowns by source and status."""
     con = db.connect()
     d = {"total": con.execute("SELECT COUNT(*) FROM leads").fetchone()[0],
          "hot": con.execute("SELECT COUNT(*) FROM leads WHERE score>=?",
@@ -211,12 +272,14 @@ class DraftRequest(BaseModel):
 
 @app.post("/api/leads/{lead_id}/draft", status_code=201)
 def make_draft(lead_id: int, req: DraftRequest | None = None):
+    """Write a message for ONE business, using what its website says about it. Channels: email,
+    call (phone script) or linkedin. The result is a draft only: nothing is ever sent."""
     req = req or DraftRequest()
     if not llm.enabled():
         raise HTTPException(503, "Set GEMINI_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY")
     with db.session() as con:
         row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
-        if not row:
+        if not row or (auth.hide_private() and row["source"] == "gmail"):
             raise HTTPException(404)
         profile = row["profile"]
         if not profile and row["website"]:
@@ -242,11 +305,14 @@ def _draft_row(r) -> dict:
 
 
 @app.get("/api/drafts")
-def drafts(status: str | None = None, lead_id: int | None = None):
+def list_drafts(status: str | None = None, lead_id: int | None = None):
+    """List outreach drafts, newest first. Filter by status (draft, approved, sent, rejected) or lead_id."""
     con = db.connect()
     q = ("SELECT d.*, l.title AS lead_title, l.company AS company FROM drafts d "
          "JOIN leads l ON l.id=d.lead_id WHERE 1=1")
     a = []
+    if auth.hide_private():
+        q += " AND l.source!='gmail'"
     for col, val in (("d.status", status), ("d.lead_id", lead_id)):
         if val is not None:
             q += f" AND {col}=?"
@@ -258,9 +324,11 @@ def drafts(status: str | None = None, lead_id: int | None = None):
 
 @app.patch("/api/drafts/{draft_id}")
 def update_draft(draft_id: int, u: DraftUpdate):
+    """Edit a draft's subject/body, or move it: draft -> approved -> sent, or rejected."""
     with db.session() as con:
-        row = con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
-        if not row:
+        row = con.execute("SELECT d.*, l.source AS lead_source FROM drafts d "
+                          "JOIN leads l ON l.id=d.lead_id WHERE d.id=?", (draft_id,)).fetchone()
+        if not row or (auth.hide_private() and row["lead_source"] == "gmail"):
             raise HTTPException(404)
         if u.status and u.status != row["status"] and \
                 u.status not in TRANSITIONS.get(row["status"], ()):
@@ -276,7 +344,7 @@ def update_draft(draft_id: int, u: DraftUpdate):
 
 @app.post("/api/leads/import")
 def import_leads(leads: list[ManualLead]):
-    """Bulk-add leads you found by hand (e.g. LinkedIn/Facebook posts)."""
+    """Bulk-add leads you found by hand (e.g. LinkedIn/Facebook posts). Duplicates are skipped."""
     added = dup = 0
     con = db.connect()
     for l in leads:
@@ -298,7 +366,8 @@ class SearchRequest(BaseModel):
 
 @app.post("/api/search")
 async def search_businesses(req: SearchRequest):
-    """Find businesses of a type in a place and save the reachable ones as leads."""
+    """Find businesses of a type in a place (e.g. query "architecture firms", location "Leeds, UK")
+    and save the reachable ones (phone, email or website) as leads."""
     if not PlacesScout().configured():
         raise HTTPException(503, "Set GOOGLE_MAPS_KEY to search for businesses")
     if not req.query.strip() or not req.location.strip():
@@ -324,7 +393,32 @@ async def search_businesses(req: SearchRequest):
 @app.get("/api/system")
 def system():
     snd = llm.sender()
-    return {"company": snd["company"], "llm": llm.provider() if llm.enabled() else None,
+    return {"auth_enabled": auth.enabled(), "gpt_key_set": bool(auth.gpt_key()),
+            "admin_key_set": bool(auth.admin_key()), "company": snd["company"], "llm": llm.provider() if llm.enabled() else None,
             "gmail": gmail_auth.accounts(), "oauth_configured": gmail_auth.oauth_configured(),
             "maps": PlacesScout().configured(), "sender_ready": bool(snd["name"] and snd["address"]),
             "scouts": {n: s.configured() for n, s in SCOUTS.items()}}
+
+
+@app.get("/gpt/openapi.json", include_in_schema=False)
+def gpt_schema(request: Request):
+    """Trimmed OpenAPI schema for a ChatGPT Custom GPT Action: only what the GPT key may call."""
+    import copy
+    full = copy.deepcopy(app.openapi())
+    paths = {}
+    for path, ops in full["paths"].items():
+        keep = {m: op for m, op in ops.items() if auth.gpt_allowed(m.upper(), _example(path))}
+        if keep:
+            paths[path] = keep
+    base = os.getenv("PUBLIC_URL", "").rstrip("/") or str(request.base_url).rstrip("/")
+    return {"openapi": full["openapi"],
+            "info": {"title": "NeoForge Technologies Scouting",
+                     "description": "Find, qualify and write to potential clients. Drafts only: "
+                                    "nothing is ever sent.", "version": "1.0"},
+            "servers": [{"url": base}], "paths": paths,
+            "components": {"schemas": full.get("components", {}).get("schemas", {})}}
+
+
+def _example(path: str) -> str:
+    """Fill {params} with a number so the allow-list regexes can match a schema path."""
+    return re.sub(r"\{[^}]+\}", "1", path)

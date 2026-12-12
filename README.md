@@ -50,6 +50,12 @@ assessed by the LLM (buying intent, detected requirements, one-line rationale); 
 draft → approved → sent **only by your action**; the platform never sends anything.
 `POST /api/leads/import` bulk-adds leads you found by hand (LinkedIn, Facebook, ...).
 
+## Login and ChatGPT
+Set `API_KEY` and the dashboard asks for it. A second, limited `GPT_API_KEY` lets a ChatGPT
+Custom GPT search, review leads and write drafts, but never run scouts, touch Gmail or see
+Gmail-sourced leads. Setup guide: [docs/CHATGPT.md](docs/CHATGPT.md). With no key set the app
+is open: use that only on your own computer.
+
 ## Deploy and scale
 - **Simple:** SQLite + in-process timer (`uvicorn app.main:app`). Fine for one user.
 - **Full stack:** `docker compose up -d --build` starts PostgreSQL, Redis, the API and a Celery

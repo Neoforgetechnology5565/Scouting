@@ -41,7 +41,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--ember2);border-c
 .tabs{display:flex;gap:6px;margin:6px 0 10px}.tabs button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:20px;padding:4px 14px;cursor:pointer}
 .tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 textarea.msg{width:100%;min-height:230px;line-height:1.55}
-a{color:#b5500a}.hide{display:none}.toast{position:fixed;bottom:22px;right:22px;background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;z-index:9;opacity:0;transition:.2s}.toast.on{opacity:1}
+a{color:#b5500a}.hide{display:none!important}.toast{position:fixed;bottom:22px;right:22px;background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;z-index:9;opacity:0;transition:.2s}.toast.on{opacity:1}
 ul.r{margin:6px 0 0;padding-left:18px;color:#3b4a61}
 @media(max-width:760px){body{display:block}aside{width:auto;height:auto;position:static;flex-direction:row;flex-wrap:wrap}.foot{display:none}main{padding:18px}.g2{grid-template-columns:1fr}}
 </style>
@@ -106,6 +106,13 @@ ul.r{margin:6px 0 0;padding-left:18px;color:#3b4a61}
   </section>
 </main>
 
+<div id="login" class="hide" style="position:fixed;inset:0;background:var(--ink);z-index:20;display:grid;place-items:center">
+  <form onsubmit="doLogin(event)" class="card" style="width:min(380px,92vw)">
+    <div class="brand" style="padding:0 0 14px"><svg width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="9" fill="#ff7a1a"/><path d="M9 25V9h4l8 10V9h4v16h-4L13 15v10z" fill="#fff"/></svg>
+    <div><b style="color:var(--ink)">NeoForge Technologies</b><small>Scouting Platform</small></div></div>
+    <input id="lkey" type="password" placeholder="Access key" autocomplete="current-password" style="width:100%;margin-bottom:10px" required>
+    <button class="p" style="width:100%">Sign in</button><p id="lerr" class="meta" style="color:var(--bad);margin:8px 0 0"></p>
+  </form></div>
 <div id="veil"></div>
 <div id="drawer"></div>
 <div class="toast" id="toast"></div>
@@ -113,7 +120,14 @@ ul.r{margin:6px 0 0;padding-left:18px;color:#3b4a61}
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const api=(u,o)=>fetch(u,o).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.statusText);return j});
+const api=(u,o)=>fetch(u,o).then(async r=>{const j=await r.json().catch(()=>({}));
+  if(r.status===401){showLogin();throw new Error('Sign in required')}
+  if(!r.ok)throw new Error(j.detail||r.statusText);return j});
+function showLogin(){$('#login').classList.remove('hide')}
+async function doLogin(e){e.preventDefault();$('#lerr').textContent='';
+  const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:$('#lkey').value})});
+  if(r.ok)location.reload();else $('#lerr').textContent=(await r.json().catch(()=>({}))).detail||'Wrong key'}
+async function logout(){await fetch('/api/logout',{method:'POST'});location.reload()}
 const post=(u,b)=>api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
 const patch=(u,b)=>api(u,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
 const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),3200)};
@@ -233,6 +247,9 @@ async function setup(){
   const s=await api('/api/system');
   const row=(k,ok,note)=>`<div class="row" style="justify-content:space-between;padding:6px 0"><span>${k}</span><span class="chip ${ok?'g':'r'}">${ok?'ready':note}</span></div>`;
   $('#setup').innerHTML=`<div class="card"><div class="tag">Scouts</div>${Object.entries(s.scouts).map(([k,v])=>row(esc(k),v,'needs key')).join('')}</div>
+  <div class="card"><div class="tag">Access</div>
+   ${s.auth_enabled?row('Login required',true,'')+row('ChatGPT key (limited, no Gmail data)',s.gpt_key_set,'not set')+(s.admin_key_set?'<button class="s" style="margin-top:8px" onclick="logout()">Sign out</button>':'<p class="meta">API_KEY is not set, so nobody can sign in. Set API_KEY.</p>'):'<p class="meta" style="color:var(--bad)">No API_KEY set: anyone who can reach this address can read your leads and Gmail-sourced data. Fine on your own computer only. Set API_KEY before putting it online.</p>'}
+  </div>
   <div class="card"><div class="tag">AI writing</div>${row('Provider: '+esc(s.llm||'none'),!!s.llm,'add an API key')}
    ${row('Sender name + address in signature',s.sender_ready,'set SENDER_NAME and COMPANY_ADDRESS')}
    <div class="tag" style="margin-top:14px">Gmail mailboxes</div>${s.gmail.map(g=>`<div class="row" style="justify-content:space-between;padding:4px 0">${esc(g)}<button class="s" onclick="unlink(this.dataset.e)" data-e="${esc(g)}">Disconnect</button></div>`).join('')||'<p class="meta">None connected.</p>'}
