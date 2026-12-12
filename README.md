@@ -11,7 +11,9 @@ uvicorn app.main:app --reload     # dashboard at http://localhost:8000
 pytest
 ```
 
-**Windows (no Docker):** install Python from python.org (tick "Add python.exe to PATH"), then in
+**Windows, easiest:** install Python (python.org, tick "Add python.exe to PATH"), then double-click `run.bat`. It sets everything up, opens Notepad for your keys on first run, starts the app and opens your browser.
+
+**Windows (no Docker), by hand:** install Python from python.org (tick "Add python.exe to PATH"), then in
 PowerShell inside the project folder:
 ```powershell
 python -m venv .venv
