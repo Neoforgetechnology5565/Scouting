@@ -4,11 +4,13 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
+from typing import Literal
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import config, db, gmail_auth, llm
+from . import config, db, enrich, gmail_auth, llm
 from .pipeline import qualify_pending, run_scouts
 from .scoring import score_lead
 from .scouts import SCOUTS
@@ -35,7 +37,7 @@ async def lifespan(app):
     if task:
         task.cancel()
 
-app = FastAPI(title="NeoForge Scouting Platform", lifespan=lifespan)
+app = FastAPI(title="NeoForge Technologies", lifespan=lifespan)
 
 
 class ManualLead(BaseModel):
@@ -91,6 +93,18 @@ def add_lead(l: ManualLead):
     if not saved:
         raise HTTPException(409, "Duplicate lead")
     return {"score": score, "reasons": reasons}
+
+
+@app.get("/api/leads/{lead_id}")
+def lead_detail(lead_id: int):
+    con = db.connect()
+    row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
+    con.close()
+    if not row:
+        raise HTTPException(404)
+    d = db.row_to_dict(row)
+    d["profile"] = row["profile"]
+    return d
 
 
 @app.patch("/api/leads/{lead_id}")
@@ -190,33 +204,55 @@ TRANSITIONS = {"draft": {"approved", "rejected"}, "approved": {"sent", "rejected
                "rejected": {"draft"}, "sent": set()}
 
 
+class DraftRequest(BaseModel):
+    channel: Literal["email", "call", "linkedin"] = "email"
+    angle: str | None = None  # optional steer from you, e.g. "focus on ANPR"
+
+
 @app.post("/api/leads/{lead_id}/draft", status_code=201)
-def make_draft(lead_id: int):
+def make_draft(lead_id: int, req: DraftRequest | None = None):
+    req = req or DraftRequest()
     if not llm.enabled():
         raise HTTPException(503, "Set GEMINI_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY")
     con = db.connect()
     row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
     if not row:
         raise HTTPException(404)
+    profile = row["profile"]
+    if not profile and row["website"]:
+        profile = enrich.fetch_profile(row["website"])
+        if profile:
+            con.execute("UPDATE leads SET profile=? WHERE id=?", (profile, lead_id))
     try:
-        d = llm.draft_outreach(db.row_to_dict(row))
+        d = llm.draft_outreach(db.row_to_dict(row), req.channel, profile, req.angle)
     except Exception as e:
         raise HTTPException(502, f"LLM failed: {e}")
-    cur = con.execute("INSERT INTO drafts(lead_id,subject,body) VALUES(?,?,?)",
-                      (lead_id, d["subject"], d["body"]))
+    cur = con.execute("INSERT INTO drafts(lead_id,subject,body,channel,hooks) VALUES(?,?,?,?,?)",
+                      (lead_id, d["subject"], d["body"], req.channel, json.dumps(d["hooks"])))
     con.commit()
-    out = {"id": cur.lastrowid, "lead_id": lead_id, "status": "draft", **d}
+    out = {"id": cur.lastrowid, "lead_id": lead_id, "status": "draft", "channel": req.channel,
+           "personalised": bool(d["hooks"]), **d}
     con.close()
     return out
 
 
+def _draft_row(r) -> dict:
+    d = dict(r)
+    d["hooks"] = json.loads(d.get("hooks") or "[]")
+    return d
+
+
 @app.get("/api/drafts")
-def drafts(status: str | None = None):
+def drafts(status: str | None = None, lead_id: int | None = None):
     con = db.connect()
-    q, a = "SELECT * FROM drafts", []
-    if status:
-        q, a = q + " WHERE status=?", [status]
-    rows = [dict(r) for r in con.execute(q + " ORDER BY id DESC", a)]
+    q = ("SELECT d.*, l.title AS lead_title, l.company AS company FROM drafts d "
+         "JOIN leads l ON l.id=d.lead_id WHERE 1=1")
+    a = []
+    for col, val in (("d.status", status), ("d.lead_id", lead_id)):
+        if val is not None:
+            q += f" AND {col}=?"
+            a.append(val)
+    rows = [_draft_row(r) for r in con.execute(q + " ORDER BY d.id DESC", a)]
     con.close()
     return rows
 
@@ -235,7 +271,7 @@ def update_draft(draft_id: int, u: DraftUpdate):
                 (u.subject or row["subject"], u.body or row["body"],
                  u.status or row["status"], draft_id))
     con.commit()
-    out = dict(con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone())
+    out = _draft_row(con.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone())
     con.close()
     return out
 
@@ -285,3 +321,12 @@ async def search_businesses(req: SearchRequest):
     qualified = await asyncio.to_thread(qualify_pending, con)
     con.close()
     return {"found": len(found), "new": new, "duplicates": dup, "qualified": qualified}
+
+
+@app.get("/api/system")
+def system():
+    snd = llm.sender()
+    return {"company": snd["company"], "llm": llm.provider() if llm.enabled() else None,
+            "gmail": gmail_auth.accounts(), "oauth_configured": gmail_auth.oauth_configured(),
+            "maps": PlacesScout().configured(), "sender_ready": bool(snd["name"] and snd["address"]),
+            "scouts": {n: s.configured() for n, s in SCOUTS.items()}}

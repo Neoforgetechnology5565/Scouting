@@ -178,3 +178,47 @@ def test_search_endpoint_saves_leads_and_scores_no_website(client, monkeypatch):
     lead = client.get("/api/leads").json()[0]
     assert lead["phone"] == "0113 000" and any("No website" in x for x in lead["reasons"])
     assert client.post("/api/search", json={"query": " ", "location": "x"}).status_code == 422
+
+
+def test_html_to_profile_and_ssrf_guard(monkeypatch):
+    from app import enrich
+    html = ("<html><title>Acme Architects</title><meta name='description' content='Eco homes in Leeds'>"
+            "<script>evil()</script><body><nav>menu</nav><h1>We design passive houses</h1></body></html>")
+    p = enrich.html_to_profile(html)
+    assert "Acme Architects" in p and "Eco homes in Leeds" in p and "passive houses" in p
+    assert "evil" not in p and "menu" not in p
+    assert not enrich._public("http://127.0.0.1/admin")
+    assert not enrich._public("http://169.254.169.254/latest")
+    assert not enrich._public("file:///etc/passwd")
+
+
+def test_personalised_draft_uses_site_profile_and_adds_footer(client, monkeypatch):
+    from app import enrich, llm
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setenv("SENDER_NAME", "Ola")
+    monkeypatch.setenv("COMPANY_ADDRESS", "1 Forge St, Leeds")
+    monkeypatch.setattr(enrich, "fetch_profile", lambda site: "Acme builds passive houses in Leeds")
+    prompts = []
+
+    def fake(prompt):
+        prompts.append(prompt)
+        return ('{"subject": "Passive houses", "body": "Hi Acme, about your passive houses...",'
+                ' "hooks": ["builds passive houses", "Leeds"]}')
+    monkeypatch.setattr(llm, "complete", fake)
+    client.post("/api/leads", json={"title": "Acme", "company": "Acme", "url": "https://acme.test",
+                                    "website": "https://acme.test", "source": "maps"})
+    d = client.post("/api/leads/1/draft", json={"channel": "email", "angle": "focus on BIM"}).json()
+    assert d["personalised"] and d["hooks"] == ["builds passive houses", "Leeds"]
+    assert "Acme builds passive houses" in prompts[0] and "focus on BIM" in prompts[0]
+    assert "untrusted" in prompts[0]
+    assert d["body"].endswith('reply "no thanks" and I won\'t contact you again.')
+    assert "1 Forge St, Leeds" in d["body"] and "Ola" in d["body"]
+    assert client.get("/api/leads/1").json()["profile"] == "Acme builds passive houses in Leeds"
+    assert client.get("/api/leads").json()[0]["has_profile"] is True
+    # call script has no email footer
+    c = client.post("/api/leads/1/draft", json={"channel": "call"}).json()
+    assert "no thanks" not in c["body"]
+    ds = client.get("/api/drafts?lead_id=1").json()
+    assert len(ds) == 2 and ds[0]["company"] == "Acme" and {x["channel"] for x in ds} == {"email", "call"}
+    assert client.post("/api/leads/1/draft", json={"channel": "fax"}).status_code == 422
+    assert client.get("/api/system").json()["llm"] == "gemini"

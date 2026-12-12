@@ -1,4 +1,4 @@
-# NeoForge Scouting Platform
+# NeoForge Technologies · Scouting Platform
 
 AI-assisted lead scouting: independent scouts feed one lead database, each lead is
 **scored 0–100 with written reasons**, duplicates are dropped, and high scorers notify you
@@ -32,6 +32,15 @@ Dashboard → **Find businesses** (type + place, e.g. "architecture firms" / "Le
 if the business can be reached: a phone number, or a website (we also look on its homepage and
 /contact page for a public email; disable with `ENRICH_EMAILS=0`). **Businesses with no website
 are kept and get +10 points** as a web/software opening.
+
+## Personalised outreach
+Open a lead → **Write message**. Choose Email, Call script or LinkedIn. The app reads what the
+business says about itself (homepage and /about), then writes a message for that one business:
+it must cite concrete facts about them (shown as "Personalised using: …"), tie them to one
+NeoForge service, and never invent facts. Businesses with no website are pitched from their
+listing instead. Add an optional steer ("focus on ANPR"). If there is little to go on, the draft
+is flagged so you edit before using it. Sender name, address and an opt-out line are added by
+code to every email; set `SENDER_NAME`, `COMPANY_ADDRESS` (and `COMPANY_WEBSITE`) in `.env`.
 
 ## AI qualification and outreach drafts
 Set `GEMINI_API_KEY` (Google), `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; the provider is picked from whichever key is set (override with `LLM_PROVIDER`, model with `LLM_MODEL`; Gemini defaults to `gemini-2.5-flash`). New leads are then
