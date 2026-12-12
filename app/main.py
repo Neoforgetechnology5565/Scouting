@@ -65,6 +65,8 @@ async def guard(request: Request, call_next):
         return JSONResponse({"detail": "Missing or wrong API key"}, 401)
     if role == "gpt" and not auth.gpt_allowed(request.method, path):
         return JSONResponse({"detail": "This key is not allowed to do that"}, 403)
+    if role == "staff" and auth.staff_blocked(request.method, path):
+        return JSONResponse({"detail": "Admin password required"}, 403)
     tok = auth.role_var.set(role)
     try:
         return await call_next(request)
@@ -86,10 +88,11 @@ def login(body: Login, request: Request):
     ip = auth.client_ip(request)
     if auth.blocked(ip):
         raise HTTPException(429, "Too many failed attempts; wait a minute")
-    if auth.role_for(body.key) != "admin":
+    role = auth.role_for(body.key)
+    if role not in ("admin", "staff"):
         auth.record_failure(ip)
         raise HTTPException(401, "Wrong key")
-    resp = JSONResponse({"ok": True})
+    resp = JSONResponse({"ok": True, "role": role})
     secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
     resp.set_cookie(auth.COOKIE, body.key, httponly=True, samesite="lax", secure=secure,
                     max_age=30 * 86400)
@@ -130,6 +133,12 @@ class RunRequest(BaseModel):
 @app.get("/")
 def index():
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
+
+
+@app.get("/admin", include_in_schema=False)
+def admin_page():
+    """Admin shell. It holds no data: everything it shows comes from admin-only endpoints."""
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "admin.html"))
 
 
 @app.get("/api/leads")
@@ -402,7 +411,8 @@ async def search_businesses(req: SearchRequest):
 def system():
     snd = llm.sender()
     return {"auth_enabled": auth.enabled(), "gpt_key_set": bool(auth.gpt_key()),
-            "admin_key_set": bool(auth.admin_key()), "company": snd["company"], "llm": llm.provider() if llm.enabled() else None,
+            "admin_key_set": bool(auth.admin_key()), "admin_password_set": bool(auth.admin_pw()),
+            "role": auth.role_var.get(), "company": snd["company"], "llm": llm.provider() if llm.enabled() else None,
             "gmail": gmail_auth.accounts(), "oauth_configured": gmail_auth.oauth_configured(),
             "maps": PlacesScout().configured(), "sender_ready": bool(snd["name"] and snd["address"]),
             "scouts": {n: s.configured() for n, s in SCOUTS.items()}}
@@ -442,6 +452,8 @@ class SettingsUpdate(BaseModel):
 def _admin_only(request: Request):
     """Admin pages need the admin key. With no key set the app is open, so only this computer may
     change settings (otherwise anyone on the network could replace your keys)."""
+    if auth.role_var.get() == "staff":
+        raise HTTPException(403, "Admin password required")
     if auth.role_var.get() != "admin":
         raise HTTPException(403, "Admin only")
     # request.client is the real socket peer: X-Forwarded-For is client-controlled, so it is not trusted here
@@ -466,8 +478,9 @@ def admin_save(body: SettingsUpdate, request: Request):
     except ValueError as e:
         raise HTTPException(422, str(e))
     resp = JSONResponse({"saved": changed})
-    new = body.values.get("API_KEY", "").strip()
-    if new:  # keep this browser signed in after the dashboard password changes
+    # keep this browser signed in after the password it is signed in with changes
+    new = (body.values.get("ADMIN_KEY") or (body.values.get("API_KEY") if not auth.admin_pw() else "") or "").strip()
+    if new:
         secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
         resp.set_cookie(auth.COOKIE, new, httponly=True, samesite="lax", secure=secure,
                         max_age=30 * 86400)

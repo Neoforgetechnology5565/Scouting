@@ -109,3 +109,10 @@ Steps: Vercel -> Add New -> Project -> import the GitHub repo -> Framework "Othe
 3. Open the `onrender.com` link, sign in, and add the rest of your keys under **Admin & keys**.
 
 Later changes merged to `main` redeploy automatically. The free plan sleeps after ~15 minutes idle (first load takes about a minute).
+
+## Separate admin password
+Admin lives at its own address, **`/admin`**, and is no longer part of the dashboard.
+- `ADMIN_KEY` opens Admin (keys, Gmail, social connections) and everything else.
+- `API_KEY` then opens only the dashboard (leads, search, outreach). Give this one to your team.
+- If `ADMIN_KEY` is not set, `API_KEY` is still the admin key (single-password setup). Set it under Admin → Access keys, or as an environment variable.
+- The three passwords (`ADMIN_KEY`, `API_KEY`, `GPT_API_KEY`) must all be different.

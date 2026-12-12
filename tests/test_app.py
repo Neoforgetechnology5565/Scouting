@@ -545,3 +545,60 @@ def test_vercel_entry_point_serves_the_app():
     spec = importlib.util.spec_from_file_location("vercel_index", "index.py")
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
     assert mod.app.title == "NeoForge Technologies"
+
+
+# ---------------- separate admin password ----------------
+
+@pytest.fixture
+def split(admin, monkeypatch):
+    """Dashboard password (staff) and a different admin password."""
+    monkeypatch.setenv("API_KEY", "teamkey1234")
+    monkeypatch.setenv("ADMIN_KEY", "adminkey9999")
+    admin.headers.pop("x-api-key", None)
+    return admin
+
+
+def test_dashboard_password_cannot_reach_admin(split):
+    staff = {"x-api-key": "teamkey1234"}
+    assert split.get("/api/leads", headers=staff).status_code == 200
+    assert split.get("/api/system", headers=staff).status_code == 200
+    for method, url in (("get", "/api/admin/settings"), ("get", "/api/social"),
+                        ("post", "/api/admin/test/ai"), ("get", "/auth/google/login"),
+                        ("delete", "/api/gmail/accounts/a@b.com")):
+        r = getattr(split, method)(url, headers=staff, follow_redirects=False)
+        assert r.status_code == 403 and "Admin password" in r.json()["detail"], url
+    assert split.put("/api/admin/settings", headers=staff,
+                     json={"values": {"GEMINI_API_KEY": "x" * 12}}).status_code == 403
+
+
+def test_admin_password_opens_everything(split):
+    boss = {"x-api-key": "adminkey9999"}
+    assert split.get("/api/admin/settings", headers=boss).status_code == 200
+    assert split.get("/api/social", headers=boss).status_code == 200
+    assert split.get("/api/leads", headers=boss).status_code == 200
+
+
+def test_login_reports_role_and_rejects_the_chatgpt_key(split, monkeypatch):
+    monkeypatch.setenv("GPT_API_KEY", "gptkey12345")
+    assert split.post("/api/login", json={"key": "teamkey1234"}).json()["role"] == "staff"
+    assert split.post("/api/login", json={"key": "adminkey9999"}).json()["role"] == "admin"
+    assert split.post("/api/login", json={"key": "gptkey12345"}).status_code == 401
+
+
+def test_single_password_setup_still_works(admin):
+    assert admin.get("/api/admin/settings").status_code == 200   # no ADMIN_KEY: API_KEY is the admin key
+
+
+def test_admin_page_is_a_public_shell_with_no_secrets(split, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-never-in-html")
+    r = split.get("/admin")
+    assert r.status_code == 200 and "AIza-never-in-html" not in r.text and "Admin" in r.text
+    assert "Admin &amp; keys" not in split.get("/").text       # keys UI left the dashboard
+
+
+def test_passwords_must_differ_and_saving_admin_key_keeps_you_signed_in(admin):
+    r = admin.put("/api/admin/settings", json={"values": {"ADMIN_KEY": "apikey-is-this"}})  # admin fixture API_KEY is adminkey123
+    assert r.status_code == 200 and "scout_key=apikey-is-this" in r.headers["set-cookie"]
+    admin.headers["x-api-key"] = "apikey-is-this"
+    bad = admin.put("/api/admin/settings", json={"values": {"API_KEY": "apikey-is-this"}})
+    assert bad.status_code == 422 and "different" in bad.json()["detail"]
