@@ -33,6 +33,7 @@ if the business can be reached: a phone number, or a website (we also look on it
 /contact page for a public email; disable with `ENRICH_EMAILS=0`). **Businesses with no website
 are kept and get +10 points** as a web/software opening.
 
+<<<<<<< HEAD
 ## Personalised outreach
 Open a lead → **Write message**. Choose Email, Call script or LinkedIn. The app reads what the
 business says about itself (homepage and /about), then writes a message for that one business:
@@ -42,6 +43,8 @@ listing instead. Add an optional steer ("focus on ANPR"). If there is little to 
 is flagged so you edit before using it. Sender name, address and an opt-out line are added by
 code to every email; set `SENDER_NAME`, `COMPANY_ADDRESS` (and `COMPANY_WEBSITE`) in `.env`.
 
+=======
+>>>>>>> origin/main
 ## AI qualification and outreach drafts
 Set `GEMINI_API_KEY` (Google), `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; the provider is picked from whichever key is set (override with `LLM_PROVIDER`, model with `LLM_MODEL`; Gemini defaults to `gemini-2.5-flash`). New leads are then
 assessed by the LLM (buying intent, detected requirements, one-line rationale); final score =

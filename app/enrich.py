@@ -1,8 +1,13 @@
 """Find publicly listed contact emails on a business's own website."""
+<<<<<<< HEAD
 import ipaddress
 import os
 import re
 import socket
+=======
+import os
+import re
+>>>>>>> origin/main
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -28,6 +33,7 @@ def extract_emails(html: str) -> list[str]:
     return sorted(found, key=lambda e: e.split("@")[0] not in GENERIC_FIRST)
 
 
+<<<<<<< HEAD
 def _public(url: str) -> bool:
     """http(s) only, and the host must not resolve to a private/loopback address."""
     u = urlparse(url)
@@ -84,13 +90,30 @@ def fetch_profile(website: str | None) -> str | None:
     return " ".join(texts)[:4000] or None
 
 
+=======
+>>>>>>> origin/main
 def find_email(website: str | None) -> str | None:
     """Look at the homepage and /contact only. Public pages, short timeouts, size-capped."""
     if not website or os.getenv("ENRICH_EMAILS", "1") == "0":
         return None
+<<<<<<< HEAD
     for url in (website, urljoin(website, "/contact")):
         html = fetch_html(url)
         emails = extract_emails(html) if html else []
         if emails:
             return emails[0]
+=======
+    if urlparse(website).scheme not in ("http", "https"):
+        return None
+    for url in (website, urljoin(website, "/contact")):
+        try:
+            r = httpx.get(url, timeout=8, follow_redirects=True,
+                          headers={"User-Agent": "NeoForgeScoutingBot/1.0"})
+            if r.is_success and "text/html" in r.headers.get("content-type", "text/html"):
+                emails = extract_emails(r.text[:500_000])
+                if emails:
+                    return emails[0]
+        except httpx.HTTPError:
+            continue
+>>>>>>> origin/main
     return None
