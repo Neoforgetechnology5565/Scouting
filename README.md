@@ -99,6 +99,8 @@ Vercel runs short-lived functions with no permanent disk, so:
 - Scheduled scouting comes from **Vercel Cron** (`vercel.json`, daily 06:00 UTC). Each call scouts one category, round-robin, so it fits the time limit. Set `CRON_SECRET` (any long random value) so only Vercel can call it.
 - Functions stop after 60 seconds: a "Run all scouts now" click or a big business search may be cut short. Run smaller searches, or use Render/Docker for long jobs.
 
+If the site shows {"detail":"Missing or wrong API key"} instead of the sign-in page, open /healthz: it should show {"ok":true}.
+
 Steps: Vercel -> Add New -> Project -> import the GitHub repo -> Framework "Other" -> add environment variables `API_KEY`, `DATABASE_URL`, `CRON_SECRET` -> Deploy. Every push to `main` then redeploys automatically. Add the rest of your keys under **Admin & keys** on the deployed site.
 
 ## Free hosting on Render (redeploys on every update)
