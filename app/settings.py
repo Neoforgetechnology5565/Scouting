@@ -49,7 +49,8 @@ GROUPS = [
                 F("COMPANY_WEBSITE", "Website"), F("COMPANY_ADDRESS", "Business address")]},
     {"id": "access", "title": "Access keys", "kind": "core",
      "help": "API_KEY is your dashboard password. GPT_API_KEY is a limited key for ChatGPT.",
-     "fields": [F("API_KEY", "Dashboard password (API_KEY)", True, "At least 8 characters", minlen=8),
+     "fields": [F("ADMIN_KEY", "Admin password (ADMIN_KEY)", True, "Only this opens Admin. At least 8 characters", minlen=8),
+                F("API_KEY", "Dashboard password (API_KEY)", True, "For your team: no access to keys. At least 8 characters", minlen=8),
                 F("GPT_API_KEY", "ChatGPT key (GPT_API_KEY)", True, "At least 8 characters", minlen=8),
                 F("PUBLIC_URL", "Public https address (optional)")]},
     {"id": "reddit", "title": "Reddit", "kind": "social",
@@ -122,6 +123,15 @@ def save(values: dict[str, str], clear: list[str]) -> list[str]:
         ch = FIELDS[k]["choices"]
         if ch is not None and v not in ch:
             raise ValueError(f"{FIELDS[k]['label']}: pick one of {', '.join(c or 'auto' for c in ch)}")
+    after = {k: (os.getenv(k) or "") for k in ("ADMIN_KEY", "API_KEY", "GPT_API_KEY")}
+    for k in after:
+        if k in clear:
+            after[k] = ""
+        if k in values:
+            after[k] = values[k].strip()
+    used = [v for v in after.values() if v]
+    if len(used) != len(set(used)):
+        raise ValueError("Admin, dashboard and ChatGPT passwords must all be different")
     with db.session() as con:
         for k in [*values, *clear]:
             con.execute("DELETE FROM settings WHERE name=?", (k,))

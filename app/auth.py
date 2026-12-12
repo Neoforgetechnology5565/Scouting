@@ -1,6 +1,8 @@
 """API-key login. Two roles:
 
-  admin  (API_KEY)      full dashboard and API, including Gmail.
+  admin  (ADMIN_KEY)    everything, including the Admin page (keys, Gmail, social connections).
+         If ADMIN_KEY is not set, API_KEY is the admin key (single-password setup).
+  staff  (API_KEY)      the dashboard only (leads, search, outreach), once ADMIN_KEY is set.
   gpt    (GPT_API_KEY)  for a ChatGPT Custom GPT: a short allow-list of endpoints, and it never
                         sees anything that came from your Gmail mailboxes.
 
@@ -16,7 +18,7 @@ from contextvars import ContextVar
 COOKIE = "scout_key"
 role_var: ContextVar[str] = ContextVar("role", default="admin")
 
-PUBLIC = {"/", "/healthz", "/openapi.json", "/docs", "/redoc", "/gpt/openapi.json",
+PUBLIC = {"/", "/admin", "/healthz", "/openapi.json", "/docs", "/redoc", "/gpt/openapi.json",
           "/api/login", "/api/logout", "/docs/oauth2-redirect", "/api/cron/scout"}
 
 # (method, path regex) the ChatGPT key may call.
@@ -28,12 +30,24 @@ GPT_ALLOWED = [
     ("POST", r"/api/search"), ("GET", r"/api/stats"),
 ]
 
+# Staff (dashboard password) may not call these: they belong to the admin password.
+STAFF_BLOCKED = [
+    ("*", r"/api/admin/.*"), ("*", r"/api/social"),
+    ("*", r"/auth/google/(login|callback)"), ("DELETE", r"/api/gmail/accounts/.*"),
+]
+
 _fails: dict[str, deque] = defaultdict(deque)
 MAX_FAILS, WINDOW = 10, 60.0
 
 
 def admin_key() -> str:
+    """The dashboard password (API_KEY)."""
     return os.getenv("API_KEY", "")
+
+
+def admin_pw() -> str:
+    """The separate admin password (ADMIN_KEY); empty means API_KEY is also the admin key."""
+    return os.getenv("ADMIN_KEY", "")
 
 
 def gpt_key() -> str:
@@ -41,14 +55,16 @@ def gpt_key() -> str:
 
 
 def enabled() -> bool:
-    return bool(admin_key() or gpt_key())
+    return bool(admin_key() or gpt_key() or admin_pw())
 
 
 def role_for(token: str | None) -> str | None:
     if not token:
         return None
-    if admin_key() and secrets.compare_digest(token, admin_key()):
+    if admin_pw() and secrets.compare_digest(token, admin_pw()):
         return "admin"
+    if admin_key() and secrets.compare_digest(token, admin_key()):
+        return "staff" if admin_pw() else "admin"
     if gpt_key() and secrets.compare_digest(token, gpt_key()):
         return "gpt"
     return None
@@ -64,6 +80,11 @@ def extract(headers, cookies) -> str | None:
 def gpt_allowed(method: str, path: str) -> bool:
     path = path.rstrip("/") or "/"
     return any(m == method and re.fullmatch(p, path) for m, p in GPT_ALLOWED)
+
+
+def staff_blocked(method: str, path: str) -> bool:
+    path = path.rstrip("/") or "/"
+    return any(m in ("*", method) and re.fullmatch(p, path) for m, p in STAFF_BLOCKED)
 
 
 def is_public(path: str) -> bool:

@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>NeoForge Technologies · Admin</title>
+<style>
+:root{--ink:#0f1b2d;--ink2:#1b2b45;--ember:#ff7a1a;--ember2:#ffb067;--bg:#f4f6fa;--card:#fff;--line:#e3e8f0;--mute:#667389;--ok:#12805c;--warn:#b7791f;--bad:#c0392b;--r:12px}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;background:var(--bg);color:var(--ink);display:flex;min-height:100vh}
+aside{width:236px;background:var(--ink);color:#cbd5e5;padding:20px 14px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:6px;flex:none}
+.brand{display:flex;gap:10px;align-items:center;padding:4px 8px 18px}
+.brand b{display:block;color:#fff;font-size:15px;letter-spacing:.2px;line-height:1.2}
+.brand small{color:var(--ember2);font-size:11px;letter-spacing:.8px;text-transform:uppercase}
+nav button{all:unset;box-sizing:border-box;display:flex;gap:10px;align-items:center;width:100%;padding:10px 12px;border-radius:9px;cursor:pointer;color:#cbd5e5}
+nav button:hover{background:var(--ink2)}
+nav button.on{background:var(--ember);color:#fff;font-weight:600}
+nav .n{margin-left:auto;background:rgba(255,255,255,.16);border-radius:20px;padding:0 8px;font-size:12px}
+.foot{margin-top:auto;font-size:11px;color:#7f8ea8;padding:8px}
+main{flex:1;min-width:0;padding:28px 34px;max-width:1180px}
+h2{margin:0 0 4px;font-size:22px}.sub{color:var(--mute);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px}
+.grid{display:grid;gap:14px}.g4{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}.g2{grid-template-columns:1fr 1fr}
+.stat small{color:var(--mute);display:block}.stat b{font-size:28px}
+.bar{height:8px;border-radius:8px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--ember)}
+button.p,button.s{font:inherit;border-radius:9px;padding:8px 14px;cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink)}
+button.p{background:var(--ember);border-color:var(--ember);color:#fff;font-weight:600}
+button.p:disabled{opacity:.6;cursor:wait}button.s:hover{border-color:var(--ink)}
+input,select,textarea{font:inherit;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink)}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--ember2);border-color:var(--ember)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.lead{display:flex;gap:14px;align-items:center;cursor:pointer;margin-bottom:10px;transition:.12s}
+.lead:hover{border-color:var(--ember);box-shadow:0 2px 10px rgba(15,27,45,.07)}
+.score{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:17px;flex:none;border:3px solid}
+.hot{color:var(--ok);border-color:var(--ok)}.warm{color:var(--warn);border-color:var(--warn)}.cold{color:var(--mute);border-color:var(--line)}
+.meta{color:var(--mute);font-size:12.5px}.chip{display:inline-block;background:#eef2f8;border-radius:20px;padding:1px 10px;font-size:12px;margin:2px 4px 2px 0}
+.chip.e{background:#fff1e4;color:#a64b00;text-decoration:none}.chip.g{background:#e3f6ee;color:var(--ok)}.chip.r{background:#fdeceb;color:var(--bad)}
+.tag{font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute)}
+#drawer{position:fixed;inset:0 0 0 auto;width:min(620px,100%);background:#fff;box-shadow:-12px 0 40px rgba(15,27,45,.2);transform:translateX(105%);transition:.2s;overflow:auto;padding:24px 26px;z-index:5}
+#drawer.open{transform:none}#veil{position:fixed;inset:0;background:rgba(15,27,45,.35);display:none;z-index:4}#veil.open{display:block}
+.tabs{display:flex;gap:6px;margin:6px 0 10px}.tabs button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:20px;padding:4px 14px;cursor:pointer}
+.tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+textarea.msg{width:100%;min-height:230px;line-height:1.55}
+a{color:#b5500a}.hide{display:none!important}.toast{position:fixed;bottom:22px;right:22px;background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;z-index:9;opacity:0;transition:.2s}.toast.on{opacity:1}
+ul.r{margin:6px 0 0;padding-left:18px;color:#3b4a61}
+@media(max-width:760px){body{display:block}aside{width:auto;height:auto;position:static;flex-direction:row;flex-wrap:wrap}.foot{display:none}main{padding:18px}.g2{grid-template-columns:1fr}}
+
+body{display:block}main{margin:0 auto}
+</style>
+</head>
+<body>
+<main>
+  <div class="row" style="justify-content:space-between;margin-bottom:6px">
+    <div class="brand" style="padding:0"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#ff7a1a"/><path d="M9 25V9h4l8 10V9h4v16h-4L13 15v10z" fill="#fff"/></svg>
+      <div><b style="color:var(--ink)">NeoForge Technologies</b><small>Admin</small></div></div>
+    <div class="row"><a href="/">&larr; Dashboard</a><button class="s" onclick="logout()">Sign out</button></div>
+  </div>
+  <section id="v-admin">
+    <h2>Admin &amp; keys</h2><p class="sub">Add or change every key here. Nothing to edit in files. Saved keys are applied immediately and are never shown again in full.</p>
+    <div id="adminNote"></div>
+    <h3 style="margin:18px 0 8px">Social media</h3>
+    <p class="meta" style="margin:0 0 10px">Reddit, X and YouTube are searched for people asking for services. LinkedIn, Facebook, Instagram and TikTok do not allow public prospect search, so they are connected and verified here, and leads from them are added with <i>Add lead</i> or import.</p>
+    <div class="grid g2" id="adminSocial"></div>
+    <h3 style="margin:22px 0 8px">Everything else</h3>
+    <div class="grid g2" id="adminCore"></div>
+  </section>
+
+</main>
+<div id="login" class="hide" style="position:fixed;inset:0;background:var(--ink);z-index:20;display:grid;place-items:center">
+  <form onsubmit="doLogin(event)" class="card" style="width:min(380px,92vw)">
+    <div class="brand" style="padding:0 0 14px"><svg width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="9" fill="#ff7a1a"/><path d="M9 25V9h4l8 10V9h4v16h-4L13 15v10z" fill="#fff"/></svg>
+    <div><b style="color:var(--ink)">NeoForge Technologies</b><small>Admin</small></div></div>
+    <input id="lkey" type="password" placeholder="Admin password" autocomplete="current-password" style="width:100%;margin-bottom:10px" required>
+    <button class="p" style="width:100%">Sign in</button><p id="lerr" class="meta" style="color:var(--bad);margin:8px 0 0"></p>
+  </form></div>
+<div class="toast" id="toast"></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api=(u,o)=>fetch(u,o).then(async r=>{const j=await r.json().catch(()=>({}));
+  if(r.status===401){showLogin();throw new Error('Sign in required')}
+  if(r.status===403){showLogin('That password cannot open Admin. Use the admin password.');throw new Error(j.detail||'Admin password required')}
+  if(!r.ok)throw new Error(j.detail||r.statusText);return j});
+function showLogin(msg){$('#login').classList.remove('hide');if(msg)$('#lerr').textContent=msg}
+async function doLogin(e){e.preventDefault();$('#lerr').textContent='';
+  const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:$('#lkey').value})});
+  if(r.ok)location.reload();else $('#lerr').textContent=(await r.json().catch(()=>({}))).detail||'Wrong password'}
+async function logout(){await fetch('/api/logout',{method:'POST'});location.reload()}
+const post=(u,b)=>api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),3200)};
+let adminShown=true;
+/* ---- admin: keys + social ---- */
+const SOCIAL_NOTE={};
+async function admin(){
+  let j,soc=[];
+  let sys={};try{j=await api('/api/admin/settings');soc=await api('/api/social');sys=await api('/api/system')}
+  catch(e){$('#adminNote').innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(e.message)}</div>`;$('#adminSocial').innerHTML=$('#adminCore').innerHTML='';return}
+  soc.forEach(c=>SOCIAL_NOTE[c.name]=c);
+  $('#adminNote').innerHTML=(j.auth_enabled&&!sys.admin_password_set?'<div class="card" style="border-color:var(--warn);margin-bottom:10px">Your dashboard password currently also opens this Admin page. Set an <b>Admin password</b> under Access keys so people you give the dashboard to can never see or change keys.</div>':'')+(j.auth_enabled?'':'<div class="card" style="border-color:var(--warn);margin-bottom:10px">No dashboard password is set. This works only on this computer. Set <b>Dashboard password</b> below before you put the platform on the internet.</div>');
+  $('#adminSocial').innerHTML=j.groups.filter(g=>g.kind==='social').map(groupCard).join('');
+  $('#adminCore').innerHTML=j.groups.filter(g=>g.kind==='core').map(groupCard).join('');
+}
+function groupCard(g){
+  const on=g.fields.some(f=>f.set),n=SOCIAL_NOTE[g.id];
+  const inp=f=>{
+    const lab=`<label class="meta" style="display:block;margin:10px 0 3px">${esc(f.label)}${f.help?' · '+esc(f.help):''}</label>`;
+    if(f.choices)return lab+`<select data-k="${f.key}" data-was="${esc(f.value)}" style="width:100%">${f.choices.map(c=>`<option value="${c}" ${c===f.value?'selected':''}>${c||'automatic'}</option>`).join('')}</select>`;
+    if(f.secret)return lab+`<div class="row" style="flex-wrap:nowrap"><input type="password" autocomplete="new-password" data-k="${f.key}" placeholder="${f.set?esc(f.preview)+' saved · type to replace':'Paste key'}" style="flex:1;min-width:0">${f.from_ui?`<button type="button" class="s" onclick="clearKey('${f.key}')">Remove</button>`:''}</div>`;
+    return lab+`<input data-k="${f.key}" data-was="${esc(f.value)}" value="${esc(f.value)}" style="width:100%">`;
+  };
+  return `<div class="card" data-g="${g.id}"><div class="row" style="justify-content:space-between"><b>${esc(g.title)}</b><span class="chip ${on?'g':''}">${on?'saved':'not set'}</span></div>
+    ${g.help?`<div class="meta">${esc(g.help)}</div>`:''}${n?`<div class="meta">${esc(n.note)}</div>`:''}
+    ${g.fields.map(inp).join('')}
+    <div class="row" style="margin-top:12px"><button class="p" onclick="saveGroup('${g.id}')">Save</button>
+    ${g.testable?`<button class="s" onclick="testGroup('${g.id}',this)">Test connection</button>`:''}<span class="meta" data-msg></span></div></div>`;
+}
+async function saveGroup(id){
+  const card=document.querySelector(`[data-g="${id}"]`),values={},clear=[];
+  card.querySelectorAll('[data-k]').forEach(i=>{const v=i.value.trim();
+    if(i.type==='password'){if(v)values[i.dataset.k]=v}
+    else if(v!==i.dataset.was){v?values[i.dataset.k]=v:clear.push(i.dataset.k)}});
+  if(!Object.keys(values).length&&!clear.length){toast('Nothing to save');return}
+  try{await api('/api/admin/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({values,clear})});
+    toast('Saved');adminShown=true;await admin();
+    if(values.API_KEY){$('#login').classList.add('hide')}}catch(e){toast(e.message)}
+}
+async function clearKey(k){
+  if(!confirm('Remove this saved key?'))return;
+  try{await api('/api/admin/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({clear:[k]})});toast('Removed');admin()}catch(e){toast(e.message)}
+}
+async function testGroup(id,b){
+  const m=b.parentElement.querySelector('[data-msg]');b.disabled=true;m.textContent='Testing…';m.style.color='';
+  try{const r=await post('/api/admin/test/'+id);m.textContent=(r.ok?'✓ ':'✗ ')+r.message;m.style.color=r.ok?'var(--ok)':'var(--bad)'}
+  catch(e){m.textContent=e.message;m.style.color='var(--bad)'}b.disabled=false;
+}
+admin();
+</script>
+</body>
+</html>
