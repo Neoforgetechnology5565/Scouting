@@ -34,6 +34,10 @@ def score_lead(lead: dict) -> tuple[int, list[str]]:
         score += 10
         reasons.append(f"Urgency/budget signal: {urgent[0]} (+10)")
 
+    if lead.get("source") == "maps" and not lead.get("website"):
+        score += 10
+        reasons.append("No website: opening for web/software services (+10)")
+
     if lead.get("contact"):
         score += CONTACT_BONUS
         reasons.append(f"Public contact available (+{CONTACT_BONUS})")

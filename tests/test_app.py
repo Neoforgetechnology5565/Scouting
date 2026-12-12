@@ -138,3 +138,43 @@ def test_llm_provider_selection_and_gemini_call(monkeypatch):
     q = llm.qualify({"title": "t", "source": "s", "snippet": ""})
     assert q["ai_score"] == 70 and "gemini-2.5-flash:generateContent" in seen["url"]
     assert seen["headers"]["x-goog-api-key"] == "g"
+
+
+def test_extract_emails_prefers_generic_and_skips_junk():
+    from app.enrich import extract_emails
+    html = ('<a href="mailto:Jane@acme.com">x</a> info@acme.com logo@2x.png noreply@acme.com '
+            'bug@sentry.io')
+    assert extract_emails(html) == ["info@acme.com", "jane@acme.com"]
+
+
+def test_places_keeps_no_website_if_reachable(monkeypatch):
+    import httpx
+    from app.scouts import places
+    monkeypatch.setenv("GOOGLE_MAPS_KEY", "k")
+    monkeypatch.setattr("app.enrich.find_email", lambda site: "hi@site.com" if site else None)
+    resp = {"places": [
+        {"displayName": {"text": "NoSite Ltd"}, "googleMapsUri": "https://maps/1",
+         "nationalPhoneNumber": "0113 000"},
+        {"displayName": {"text": "Site Ltd"}, "googleMapsUri": "https://maps/2",
+         "websiteUri": "https://site.com"},
+        {"displayName": {"text": "Ghost"}, "googleMapsUri": "https://maps/3"}]}
+    monkeypatch.setattr(httpx, "post", lambda url, **kw: httpx.Response(
+        200, request=httpx.Request("POST", url), json=resp))
+    out = places.search_places("architects in Leeds")
+    assert [o["company"] for o in out] == ["NoSite Ltd", "Site Ltd"]  # Ghost unreachable
+    assert out[0]["website"] is None and out[0]["phone"] == "0113 000"
+    assert out[1]["email"] == "hi@site.com"
+
+
+def test_search_endpoint_saves_leads_and_scores_no_website(client, monkeypatch):
+    from app import main
+    monkeypatch.setenv("GOOGLE_MAPS_KEY", "k")
+    monkeypatch.setattr(main, "search_places", lambda q, n: [
+        {"title": "NoSite Ltd", "company": "NoSite Ltd", "url": "https://maps/1",
+         "website": None, "phone": "0113 000", "contact": "0113 000", "snippet": ""}])
+    r = client.post("/api/search", json={"query": "architects", "location": "Leeds"})
+    assert r.json()["new"] == 1
+    assert client.post("/api/search", json={"query": "architects", "location": "Leeds"}).json()["duplicates"] == 1
+    lead = client.get("/api/leads").json()[0]
+    assert lead["phone"] == "0113 000" and any("No website" in x for x in lead["reasons"])
+    assert client.post("/api/search", json={"query": " ", "location": "x"}).status_code == 422

@@ -26,6 +26,13 @@ spot with `POST /api/leads`, or write a new `Scout` against an official/partner 
 API: `GET/POST /api/leads`, `POST /api/leads/import`, `/api/drafts`, `PATCH /api/leads/{id}`, `POST /api/scout/run`,
 `GET /api/scouts|stats|profile`. Edit service categories and markets in `app/config.py`.
 
+## Searching for businesses
+Dashboard → **Find businesses** (type + place, e.g. "architecture firms" / "Leeds, UK"), or
+`POST /api/search {"query","location","limit"}`. Needs `GOOGLE_MAPS_KEY`. Results are kept only
+if the business can be reached: a phone number, or a website (we also look on its homepage and
+/contact page for a public email; disable with `ENRICH_EMAILS=0`). **Businesses with no website
+are kept and get +10 points** as a web/software opening.
+
 ## AI qualification and outreach drafts
 Set `GEMINI_API_KEY` (Google), `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; the provider is picked from whichever key is set (override with `LLM_PROVIDER`, model with `LLM_MODEL`; Gemini defaults to `gemini-2.5-flash`). New leads are then
 assessed by the LLM (buying intent, detected requirements, one-line rationale); final score =

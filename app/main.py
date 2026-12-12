@@ -12,6 +12,7 @@ from . import config, db, gmail_auth, llm
 from .pipeline import qualify_pending, run_scouts
 from .scoring import score_lead
 from .scouts import SCOUTS
+from .scouts.places import PlacesScout, search_places
 
 STATUSES = {"new", "contacted", "qualified", "won", "lost", "ignored"}
 
@@ -39,6 +40,9 @@ app = FastAPI(title="NeoForge Scouting Platform", lifespan=lifespan)
 
 class ManualLead(BaseModel):
     title: str
+    phone: str | None = None
+    email: str | None = None
+    website: str | None = None
     source: str = "manual"
     url: str | None = None
     company: str | None = None
@@ -80,16 +84,11 @@ def leads(min_score: int = 0, status: str | None = None, source: str | None = No
 def add_lead(l: ManualLead):
     d = l.model_dump()
     score, reasons = score_lead(d)
-    fp = db.fingerprint(l.url, l.title, l.company)
     con = db.connect()
-    cur = con.execute(
-        "INSERT OR IGNORE INTO leads(fingerprint,source,title,company,url,snippet,category,"
-        "market,contact,score,reasons) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        (fp, l.source, l.title, l.company, l.url, l.snippet, l.category, l.market,
-         l.contact, score, json.dumps(reasons)))
+    saved = db.insert_lead(con, d, score, reasons)
     con.commit()
     con.close()
-    if not cur.rowcount:
+    if not saved:
         raise HTTPException(409, "Duplicate lead")
     return {"score": score, "reasons": reasons}
 
@@ -249,13 +248,40 @@ def import_leads(leads: list[ManualLead]):
     for l in leads:
         d = l.model_dump()
         score, reasons = score_lead(d)
-        cur = con.execute(
-            "INSERT OR IGNORE INTO leads(fingerprint,source,title,company,url,snippet,category,"
-            "market,contact,score,reasons) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (db.fingerprint(l.url, l.title, l.company), l.source, l.title, l.company, l.url,
-             l.snippet, l.category, l.market, l.contact, score, json.dumps(reasons)))
-        added, dup = added + cur.rowcount, dup + (1 - cur.rowcount)
+        ok = db.insert_lead(con, d, score, reasons)
+        added, dup = added + ok, dup + (not ok)
     con.commit()
     qualified = qualify_pending(con)
     con.close()
     return {"added": added, "duplicates": dup, "qualified": qualified}
+
+
+class SearchRequest(BaseModel):
+    query: str  # e.g. "architecture firms"
+    location: str  # e.g. "Leeds, UK"
+    limit: int = 20
+
+
+@app.post("/api/search")
+async def search_businesses(req: SearchRequest):
+    """Find businesses of a type in a place and save the reachable ones as leads."""
+    if not PlacesScout().configured():
+        raise HTTPException(503, "Set GOOGLE_MAPS_KEY to search for businesses")
+    if not req.query.strip() or not req.location.strip():
+        raise HTTPException(422, "query and location are required")
+    try:
+        found = await asyncio.to_thread(
+            search_places, f"{req.query.strip()} in {req.location.strip()}", req.limit)
+    except Exception as e:
+        raise HTTPException(502, f"Maps search failed: {e}")
+    con = db.connect()
+    new = dup = 0
+    for lead in found:
+        lead.update(source="maps", category=req.query.strip(), market=req.location.strip())
+        score, reasons = score_lead(lead)
+        ok = db.insert_lead(con, lead, score, reasons)
+        new, dup = new + ok, dup + (not ok)
+    con.commit()
+    qualified = await asyncio.to_thread(qualify_pending, con)
+    con.close()
+    return {"found": len(found), "new": new, "duplicates": dup, "qualified": qualified}
