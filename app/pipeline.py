@@ -11,7 +11,11 @@ log = logging.getLogger("scouting.pipeline")
 
 
 def run_scouts(only: list[str] | None = None, categories: list[str] | None = None) -> dict:
-    con = db.connect()
+    with db.session() as con:
+        return _run(con, only, categories)
+
+
+def _run(con, only, categories) -> dict:
     summary = {"new": 0, "duplicates": 0, "notified": 0, "scouts": {}}
     cats = {c: t for c, t in config.CATEGORIES.items() if not categories or c in categories}
     for name, scout in SCOUTS.items():
@@ -44,7 +48,6 @@ def run_scouts(only: list[str] | None = None, categories: list[str] | None = Non
     summary["notified"] = _notify_pending(con)
     con.execute("INSERT INTO runs(summary) VALUES(?)", (json.dumps(summary),))
     con.commit()
-    con.close()
     return summary
 
 

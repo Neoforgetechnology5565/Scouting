@@ -1,4 +1,5 @@
 import hashlib
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -130,6 +131,16 @@ MIGRATIONS = {
     "drafts": (("channel", "TEXT NOT NULL DEFAULT 'email'"),
                ("hooks", "TEXT NOT NULL DEFAULT '[]'")),
 }
+
+
+@contextmanager
+def session():
+    """A connection that is always closed, even when the request raises."""
+    con = connect()
+    try:
+        yield con
+    finally:
+        con.close()
 
 
 def fingerprint(url: str | None, title: str, company: str | None) -> str:

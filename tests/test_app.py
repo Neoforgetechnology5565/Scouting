@@ -222,3 +222,35 @@ def test_personalised_draft_uses_site_profile_and_adds_footer(client, monkeypatc
     assert len(ds) == 2 and ds[0]["company"] == "Acme" and {x["channel"] for x in ds} == {"email", "call"}
     assert client.post("/api/leads/1/draft", json={"channel": "fax"}).status_code == 422
     assert client.get("/api/system").json()["llm"] == "gemini"
+
+
+def test_error_paths_never_leak_connections(client, monkeypatch):
+    """A leaked connection holds table locks on PostgreSQL and hangs later DROP/ALTER."""
+    from app import db, llm
+    real, opened = db.connect, []
+
+    class Tracked:
+        def __init__(self, con):
+            self.con, self.closed = con, False
+            opened.append(self)
+
+        def __getattr__(self, name):
+            return getattr(self.con, name)
+
+        def close(self):
+            self.closed = True
+            self.con.close()
+    monkeypatch.setattr(db, "connect", lambda: Tracked(real()))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setattr(llm, "complete", lambda p: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    client.post("/api/leads", json={"title": "t", "url": "https://q.com"})
+    assert client.post("/api/leads/999/draft").status_code == 404      # missing lead
+    assert client.post("/api/leads/1/draft").status_code == 502        # LLM failure
+    assert client.patch("/api/drafts/999", json={"status": "approved"}).status_code == 404
+    monkeypatch.setattr(llm, "complete", lambda p: '{"subject": "s", "body": "b"}')
+    d = client.post("/api/leads/1/draft").json()
+    assert client.patch(f"/api/drafts/{d['id']}", json={"status": "sent"}).status_code == 422
+    assert client.patch("/api/leads/1", json={"status": "nope"}).status_code == 422
+    assert client.post("/api/scout/run").status_code == 200
+    assert opened and all(t.closed for t in opened), "a request left its DB connection open"
