@@ -27,7 +27,7 @@ API: `GET/POST /api/leads`, `POST /api/leads/import`, `/api/drafts`, `PATCH /api
 `GET /api/scouts|stats|profile`. Edit service categories and markets in `app/config.py`.
 
 ## AI qualification and outreach drafts
-Set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY` + `LLM_PROVIDER=openai`). New leads are then
+Set `GEMINI_API_KEY` (Google), `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; the provider is picked from whichever key is set (override with `LLM_PROVIDER`, model with `LLM_MODEL`; Gemini defaults to `gemini-2.5-flash`). New leads are then
 assessed by the LLM (buying intent, detected requirements, one-line rationale); final score =
 40% rules + 60% AI. If the LLM fails, the rule score is kept. Lead text is treated as untrusted.
 `POST /api/leads/{id}/draft` writes a personalised email draft. Drafts move

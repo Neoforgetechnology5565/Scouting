@@ -194,7 +194,7 @@ TRANSITIONS = {"draft": {"approved", "rejected"}, "approved": {"sent", "rejected
 @app.post("/api/leads/{lead_id}/draft", status_code=201)
 def make_draft(lead_id: int):
     if not llm.enabled():
-        raise HTTPException(503, "Set ANTHROPIC_API_KEY or OPENAI_API_KEY")
+        raise HTTPException(503, "Set GEMINI_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY")
     con = db.connect()
     row = con.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
     if not row:

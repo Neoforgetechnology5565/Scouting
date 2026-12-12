@@ -1,4 +1,4 @@
-"""LLM qualification and outreach drafting. Provider: anthropic (default) or openai."""
+"""LLM qualification and outreach drafting. Providers: anthropic, openai, gemini."""
 import json
 import os
 import re
@@ -11,12 +11,43 @@ SYSTEM = ("You work for NeoForge Technologies, which sells: " +
           "; ".join(config.CATEGORIES) + ". Respond with JSON only.")
 
 
+def _gemini_key() -> str | None:
+    return os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+
+
+def provider() -> str | None:
+    """LLM_PROVIDER if set, else whichever API key is present (anthropic, openai, gemini)."""
+    p = os.getenv("LLM_PROVIDER")
+    if p:
+        return p
+    if os.getenv("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    if os.getenv("OPENAI_API_KEY"):
+        return "openai"
+    if _gemini_key():
+        return "gemini"
+    return None
+
+
 def enabled() -> bool:
-    return bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("OPENAI_API_KEY"))
+    keys = {"anthropic": os.getenv("ANTHROPIC_API_KEY"), "openai": os.getenv("OPENAI_API_KEY"),
+            "gemini": _gemini_key()}
+    return bool(keys.get(provider() or ""))
 
 
 def complete(prompt: str) -> str:
-    if os.getenv("LLM_PROVIDER", "anthropic") == "openai":
+    p = provider()
+    if p == "gemini":
+        model = os.getenv("LLM_MODEL", "gemini-2.5-flash")
+        r = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            timeout=60, headers={"x-goog-api-key": _gemini_key()},
+            json={"systemInstruction": {"parts": [{"text": SYSTEM}]},
+                  "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                  "generationConfig": {"responseMimeType": "application/json"}})
+        r.raise_for_status()
+        return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+    if p == "openai":
         r = httpx.post("https://api.openai.com/v1/chat/completions", timeout=60,
                        headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
                        json={"model": os.getenv("LLM_MODEL", "gpt-4o-mini"),
