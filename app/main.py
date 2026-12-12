@@ -444,7 +444,8 @@ def _admin_only(request: Request):
     change settings (otherwise anyone on the network could replace your keys)."""
     if auth.role_var.get() != "admin":
         raise HTTPException(403, "Admin only")
-    if not auth.enabled() and auth.client_ip(request) not in ("127.0.0.1", "::1", "localhost"):
+    # request.client is the real socket peer: X-Forwarded-For is client-controlled, so it is not trusted here
+    if not auth.enabled() and (request.client.host if request.client else "") not in ("127.0.0.1", "::1"):
         raise HTTPException(403, "Set API_KEY in the .env file first, then sign in to use Admin "
                                  "from another device")
 

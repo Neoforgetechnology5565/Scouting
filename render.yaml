@@ -1,0 +1,19 @@
+# One-click deploy on Render (free plan): New -> Blueprint -> pick this repo.
+# Every push to main then redeploys automatically.
+services:
+  - type: web
+    name: neoforge-scouting
+    runtime: docker
+    plan: free
+    autoDeployTrigger: commit
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: TRUST_PROXY
+        value: "1"
+      # Render asks you for these two when you create the Blueprint. Type them there, not in chat.
+      - key: API_KEY            # your dashboard password (8+ characters)
+        sync: false
+      - key: DATABASE_URL       # free Postgres link from neon.tech, so leads survive redeploys
+        sync: false
