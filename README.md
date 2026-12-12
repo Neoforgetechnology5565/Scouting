@@ -92,3 +92,10 @@ four characters. With no `API_KEY` set, only this computer can change settings.
 and run as scouts alongside the others. LinkedIn, Facebook, Instagram and TikTok offer no public
 prospect search, so the Admin page stores and verifies their tokens and leads from them are added
 manually or imported. Nothing is scraped and nothing is sent automatically.
+
+## Free hosting on Render (redeploys on every update)
+1. Push this repo to GitHub (already done). In Render choose **New -> Blueprint** and pick the repo; `render.yaml` sets everything up on the free plan.
+2. When asked, enter `API_KEY` (your dashboard password) and `DATABASE_URL` (a free Postgres link from neon.tech; without it the free disk is wiped on each deploy).
+3. Open the `onrender.com` link, sign in, and add the rest of your keys under **Admin & keys**.
+
+Later changes merged to `main` redeploy automatically. The free plan sleeps after ~15 minutes idle (first load takes about a minute).
