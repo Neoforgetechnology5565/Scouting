@@ -52,6 +52,8 @@ app = FastAPI(title="NeoForge Technologies", lifespan=lifespan,
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
+    if path != "/healthz":
+        await asyncio.to_thread(settings.ensure_loaded)  # keys saved on the Admin page, shared across instances
     if not auth.enabled() or auth.is_public(path):
         return await call_next(request)
     ip = auth.client_ip(request)
@@ -483,3 +485,20 @@ def admin_test(group: str, request: Request):
 def social_status(request: Request):
     _admin_only(request)
     return [c.info() for c in SOCIAL.values()]
+
+
+# ---------- Scheduled run for hosts without a background process (Vercel Cron) ----------
+
+@app.get("/api/cron/scout", include_in_schema=False)
+def cron_scout(request: Request):
+    """Called by the host's scheduler with `Authorization: Bearer $CRON_SECRET`. Each call scouts
+    ONE category (round-robin) so a run fits inside a serverless time limit."""
+    import secrets
+    secret = os.getenv("CRON_SECRET", "")
+    got = request.headers.get("authorization", "")
+    if not secret or not secrets.compare_digest(got, f"Bearer {secret}"):
+        raise HTTPException(401, "Set CRON_SECRET and call with it")
+    with db.session() as con:
+        n = con.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+    cats = list(config.CATEGORIES)
+    return run_scouts(categories=[cats[n % len(cats)]])

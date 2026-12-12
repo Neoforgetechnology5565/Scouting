@@ -17,7 +17,7 @@ COOKIE = "scout_key"
 role_var: ContextVar[str] = ContextVar("role", default="admin")
 
 PUBLIC = {"/", "/healthz", "/openapi.json", "/docs", "/redoc", "/gpt/openapi.json",
-          "/api/login", "/api/logout", "/docs/oauth2-redirect"}
+          "/api/login", "/api/logout", "/docs/oauth2-redirect", "/api/cron/scout"}
 
 # (method, path regex) the ChatGPT key may call.
 GPT_ALLOWED = [

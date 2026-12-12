@@ -1,0 +1,11 @@
+tests
+docs
+dist
+tools
+download
+Dockerfile
+docker-compose.yml
+render.yaml
+run.bat
+*.db
+.env
