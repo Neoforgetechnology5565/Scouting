@@ -1,1 +1,44 @@
-# Scouting
+# NeoForge Scouting Platform
+
+AI-assisted lead scouting: independent scouts feed one lead database, each lead is
+**scored 0–100 with written reasons**, duplicates are dropped, and high scorers notify you
+(Telegram). A dashboard lists, filters and tracks leads.
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env   # set keys for the scouts you want; unconfigured scouts are skipped
+set -a; . ./.env; set +a
+uvicorn app.main:app --reload     # dashboard at http://localhost:8000
+pytest
+```
+
+| Scout | Source (official/public only) | Needs |
+|---|---|---|
+| search | Google Programmable Search API | `GOOGLE_CSE_KEY`, `GOOGLE_CSE_CX` |
+| maps | Google Maps Platform Places | `GOOGLE_MAPS_KEY` |
+| reviews | Trustpilot API | `TRUSTPILOT_API_KEY` |
+| gmail | one or more of your mailboxes, read-only OAuth | `GOOGLE_OAUTH_CLIENT_ID/SECRET`, then visit `/auth/google/login` per mailbox |
+| opportunities | public RSS/Atom job & tender feeds | `OPPORTUNITY_FEEDS` |
+
+Social media (Facebook/Instagram/LinkedIn) is deliberately **not scraped**; add leads you
+spot with `POST /api/leads`, or write a new `Scout` against an official/partner API.
+
+API: `GET/POST /api/leads`, `POST /api/leads/import`, `/api/drafts`, `PATCH /api/leads/{id}`, `POST /api/scout/run`,
+`GET /api/scouts|stats|profile`. Edit service categories and markets in `app/config.py`.
+
+## AI qualification and outreach drafts
+Set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY` + `LLM_PROVIDER=openai`). New leads are then
+assessed by the LLM (buying intent, detected requirements, one-line rationale); final score =
+40% rules + 60% AI. If the LLM fails, the rule score is kept. Lead text is treated as untrusted.
+`POST /api/leads/{id}/draft` writes a personalised email draft. Drafts move
+draft → approved → sent **only by your action**; the platform never sends anything.
+`POST /api/leads/import` bulk-adds leads you found by hand (LinkedIn, Facebook, ...).
+
+## Deploy and scale
+- **Simple:** SQLite + in-process timer (`uvicorn app.main:app`). Fine for one user.
+- **Full stack:** `docker compose up -d --build` starts PostgreSQL, Redis, the API and a Celery
+  worker with beat. Set `DATABASE_URL` / `REDIS_URL` yourself to run without Docker, then
+  `celery -A app.tasks worker -B`. With `REDIS_URL` set, scheduling moves to Celery beat
+  (run exactly one) and `POST /api/scout/run?background=true` queues a run.
+- Existing SQLite data is not migrated automatically; start fresh on PostgreSQL.
+- CI runs the whole test suite on SQLite and PostgreSQL.
