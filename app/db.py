@@ -107,24 +107,30 @@ def connect():
         if url not in _pg_ready:
             for stmt in _pg_schema():
                 con.execute(stmt)
-            for col, ddl in MIGRATIONS:
-                con.execute(f"ALTER TABLE leads ADD COLUMN IF NOT EXISTS {col} {ddl}")
+            for table, cols in MIGRATIONS.items():
+                for col, ddl in cols:
+                    con.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {ddl}")
             con.commit()
             _pg_ready.add(url)
         return con
     con = sqlite3.connect(config.DB_PATH)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
-    have = {r[1] for r in con.execute("PRAGMA table_info(leads)")}
-    for col, ddl in MIGRATIONS:
-        if col not in have:
-            con.execute(f"ALTER TABLE leads ADD COLUMN {col} {ddl}")
+    for table, cols in MIGRATIONS.items():
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        for col, ddl in cols:
+            if col not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
     return con
 
 
-MIGRATIONS = (("rule_score", "INTEGER"), ("ai_score", "INTEGER"),
-              ("ai_summary", "TEXT"), ("requirements", "TEXT NOT NULL DEFAULT '[]'"),
-              ("phone", "TEXT"), ("email", "TEXT"), ("website", "TEXT"))
+MIGRATIONS = {
+    "leads": (("rule_score", "INTEGER"), ("ai_score", "INTEGER"), ("ai_summary", "TEXT"),
+              ("requirements", "TEXT NOT NULL DEFAULT '[]'"), ("phone", "TEXT"),
+              ("email", "TEXT"), ("website", "TEXT"), ("profile", "TEXT")),
+    "drafts": (("channel", "TEXT NOT NULL DEFAULT 'email'"),
+               ("hooks", "TEXT NOT NULL DEFAULT '[]'")),
+}
 
 
 @contextmanager
@@ -163,4 +169,5 @@ def row_to_dict(r: sqlite3.Row) -> dict:
     d = dict(r)
     d["reasons"] = json.loads(d["reasons"])
     d["requirements"] = json.loads(d.get("requirements") or "[]")
+    d["has_profile"] = bool(d.pop("profile", None))
     return d
