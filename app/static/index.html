@@ -1,0 +1,42 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NeoForge Scouting</title>
+<style>
+body{font:14px system-ui;margin:0;background:#f5f6f8;color:#1c2330}
+header{background:#14213d;color:#fff;padding:14px 24px;display:flex;gap:16px;align-items:center}
+header h1{font-size:18px;margin:0;flex:1}
+button,select,input{font:inherit;padding:6px 10px;border-radius:6px;border:1px solid #c5cad3;background:#fff}
+button.p{background:#fca311;border:0;font-weight:600;cursor:pointer}
+main{padding:20px 24px;max-width:1100px;margin:auto}
+.cards{display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.card{background:#fff;border-radius:8px;padding:12px 16px;min-width:130px}
+.card b{display:block;font-size:22px}
+.lead{background:#fff;border-radius:8px;padding:14px 16px;margin-bottom:10px;display:flex;gap:14px}
+.score{font-size:22px;font-weight:700;min-width:54px;text-align:center}
+.hot{color:#0a7d3b}.warm{color:#b7791f}.cold{color:#8a93a3}
+.meta{color:#6b7482;font-size:12px}
+ul{margin:6px 0 0;padding-left:18px;color:#444}
+</style></head><body>
+<header><h1>NeoForge Scouting Dashboard</h1>
+<select id="status"><option value="">All statuses</option><option>new</option><option>contacted</option><option>qualified</option><option>won</option><option>lost</option><option>ignored</option></select>
+<input id="min" type="number" placeholder="Min score" style="width:100px">
+<button class="p" id="run">Run scouts now</button></header>
+<main><div class="cards" id="stats"></div><div id="scouts" class="meta" style="margin-bottom:12px"></div><div id="leads"></div></main>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function load(){
+  const [st,sc]=await Promise.all([fetch('/api/stats').then(r=>r.json()),fetch('/api/scouts').then(r=>r.json())]);
+  stats.innerHTML=[['Total',st.total],['Hot leads',st.hot],...Object.entries(st.by_status)].map(([k,v])=>`<div class="card">${esc(k)}<b>${esc(v)}</b></div>`).join('');
+  scouts.textContent='Scouts: '+Object.entries(sc).map(([k,v])=>k+' ('+v+')').join(' · ');
+  const q=new URLSearchParams({min_score:min.value||0});if(status.value)q.set('status',status.value);
+  const ls=await fetch('/api/leads?'+q).then(r=>r.json());
+  leads.innerHTML=ls.map(l=>`<div class="lead"><div class="score ${l.score>=75?'hot':l.score>=50?'warm':'cold'}">${l.score}</div><div style="flex:1">
+  <b>${l.url&&/^https?:/.test(l.url)?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title)}</a>`:esc(l.title)}</b>
+  <div class="meta">${esc(l.source)} · ${esc(l.category)} · ${esc(l.market)} ${l.contact?'· '+esc(l.contact):''}</div>
+  <div>${esc(l.snippet)}</div><ul>${l.reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></div>
+  <select data-id="${l.id}">${['new','contacted','qualified','won','lost','ignored'].map(s=>`<option ${s==l.status?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')||'<p>No leads yet. Configure scouts in .env and click “Run scouts now”.</p>';
+}
+leads.onchange=e=>fetch('/api/leads/'+e.target.dataset.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:e.target.value})}).then(load);
+status.onchange=min.onchange=load;
+run.onclick=async()=>{run.disabled=true;run.textContent='Scouting…';const r=await fetch('/api/scout/run',{method:'POST'}).then(r=>r.json());alert(JSON.stringify(r.scouts,null,1));run.disabled=false;run.textContent='Run scouts now';load()};
+load();
+</script></body></html>
