@@ -34,6 +34,11 @@ assessed by the LLM (buying intent, detected requirements, one-line rationale); 
 draft → approved → sent **only by your action**; the platform never sends anything.
 `POST /api/leads/import` bulk-adds leads you found by hand (LinkedIn, Facebook, ...).
 
-## Deploy
-`docker compose up -d --build` (uses `.env`; data persists in a volume). CI runs pytest.
-Still SQLite and an in-process scheduler: fine for one user; move to PostgreSQL/Celery if you scale.
+## Deploy and scale
+- **Simple:** SQLite + in-process timer (`uvicorn app.main:app`). Fine for one user.
+- **Full stack:** `docker compose up -d --build` starts PostgreSQL, Redis, the API and a Celery
+  worker with beat. Set `DATABASE_URL` / `REDIS_URL` yourself to run without Docker, then
+  `celery -A app.tasks worker -B`. With `REDIS_URL` set, scheduling moves to Celery beat
+  (run exactly one) and `POST /api/scout/run?background=true` queues a run.
+- Existing SQLite data is not migrated automatically; start fresh on PostgreSQL.
+- CI runs the whole test suite on SQLite and PostgreSQL.

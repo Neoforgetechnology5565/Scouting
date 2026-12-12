@@ -16,6 +16,10 @@ from .scouts import SCOUTS
 STATUSES = {"new", "contacted", "qualified", "won", "lost", "ignored"}
 
 
+def celery_enabled() -> bool:
+    return bool(os.getenv("REDIS_URL"))
+
+
 async def _loop():
     while True:
         await asyncio.sleep(config.INTERVAL_MIN * 60)
@@ -24,7 +28,8 @@ async def _loop():
 
 @asynccontextmanager
 async def lifespan(app):
-    task = asyncio.create_task(_loop()) if config.INTERVAL_MIN > 0 else None
+    task = (asyncio.create_task(_loop())
+            if config.INTERVAL_MIN > 0 and not celery_enabled() else None)  # Celery beat otherwise
     yield
     if task:
         task.cancel()
@@ -107,8 +112,13 @@ def update_lead(lead_id: int, u: Update):
 
 
 @app.post("/api/scout/run")
-async def run(req: RunRequest | None = None):
+async def run(req: RunRequest | None = None, background: bool = False):
     req = req or RunRequest()
+    if background:
+        if not celery_enabled():
+            raise HTTPException(503, "Set REDIS_URL and start a Celery worker for background runs")
+        from .tasks import run_scouts_task
+        return {"queued": run_scouts_task.delay(req.scouts, req.categories).id}
     return await asyncio.to_thread(run_scouts, req.scouts, req.categories)
 
 

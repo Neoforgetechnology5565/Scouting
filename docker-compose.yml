@@ -1,11 +1,30 @@
+# PostgreSQL + Redis + API + Celery worker/beat. SQLite-only mode: run the app image alone.
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://scouting:${POSTGRES_PASSWORD:-scouting}@db/scouting
+    REDIS_URL: redis://redis:6379/0
+  depends_on: [db, redis]
+  restart: unless-stopped
+
 services:
-  scouting:
-    build: .
-    env_file: .env
+  db:
+    image: postgres:16
     environment:
-      SCOUT_DB: /data/scouting.db
-    ports: ["8000:8000"]
-    volumes: ["scouting-data:/data"]
+      POSTGRES_USER: scouting
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scouting}
+      POSTGRES_DB: scouting
+    volumes: ["pgdata:/var/lib/postgresql/data"]
     restart: unless-stopped
+  redis:
+    image: redis:7
+    restart: unless-stopped
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+  worker:
+    <<: *app
+    command: celery -A app.tasks worker -B --loglevel=info   # -B = scheduler (one instance only)
 volumes:
-  scouting-data:
+  pgdata:

@@ -6,10 +6,23 @@ from fastapi.testclient import TestClient
 from app.scouts.opportunities import parse_feed
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    from app import config
+PG_URL = os.getenv("SCOUT_TEST_PG_URL")
+
+
+@pytest.fixture(params=["sqlite"] + (["postgres"] if PG_URL else []))
+def client(request, tmp_path, monkeypatch):
+    from app import config, db
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("REDIS_URL", raising=False)
     monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "t.db"))
+    if request.param == "postgres":
+        monkeypatch.setenv("DATABASE_URL", PG_URL)
+        db._pg_ready.clear()
+        con = db.connect()
+        for t in ("drafts", "leads", "gmail_accounts", "runs"):
+            con.execute(f"DROP TABLE IF EXISTS {t} CASCADE")
+        con.commit()
+        db._pg_ready.clear()
     from app.main import app
     return TestClient(app)
 
@@ -95,3 +108,13 @@ def test_llm_failure_keeps_rule_score(client, monkeypatch):
     monkeypatch.setattr(llm, "complete", lambda p: "not json")
     r = client.post("/api/leads/import", json=[{"title": "RFP ANPR", "url": "https://z.com/1"}])
     assert r.json()["qualified"] == 0 and len(client.get("/api/leads").json()) == 1
+
+
+def test_background_run_needs_redis(client):
+    assert client.post("/api/scout/run?background=true").status_code == 503
+
+
+def test_celery_task_runs_pipeline(client):
+    from app.tasks import run_scouts_task
+    res = run_scouts_task.apply().get()  # eager, no broker needed
+    assert res["new"] == 0 and "scouts" in res
