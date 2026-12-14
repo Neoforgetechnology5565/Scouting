@@ -23,6 +23,8 @@ def client(request, tmp_path, monkeypatch):
             con.execute(f"DROP TABLE IF EXISTS {t} CASCADE")
         con.commit()
         db._pg_ready.clear()
+    from app import auth
+    auth._fails.clear()  # the login-attempt limit must not leak from one test into the next
     from app.main import app
     return TestClient(app)
 
@@ -648,7 +650,7 @@ def test_keys_saved_on_admin_site_reach_the_main_site_through_the_database(split
     monkeypatch.setenv("APP_MODE", "admin")
     split.put("/api/admin/settings", headers={"x-api-key": "adminkey9999"},
               json={"values": {"GEMINI_API_KEY": "AIza-shared-1234"}})
-    monkeypatch.delenv("GEMINI_API_KEY"); settings._ORIG.clear(); settings._last_load = 0
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False); settings._ORIG.clear(); settings._last_load = 0
     monkeypatch.setenv("APP_MODE", "site")       # the other deployment, same database
     assert split.get("/api/system", headers={"x-api-key": "teamkey1234"}).json()["llm"] == "gemini"
     assert os.environ["GEMINI_API_KEY"] == "AIza-shared-1234"
