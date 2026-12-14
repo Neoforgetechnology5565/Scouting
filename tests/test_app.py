@@ -593,7 +593,7 @@ def test_admin_page_is_a_public_shell_with_no_secrets(split, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "AIza-never-in-html")
     r = split.get("/admin")
     assert r.status_code == 200 and "AIza-never-in-html" not in r.text and "Admin" in r.text
-    assert "Admin &amp; keys" not in split.get("/").text       # keys UI left the dashboard
+    assert "Admin &amp; keys" not in split.get("/").text and "/admin" not in split.get("/").text
 
 
 def test_passwords_must_differ_and_saving_admin_key_keeps_you_signed_in(admin):
