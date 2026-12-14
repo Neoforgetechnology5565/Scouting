@@ -23,6 +23,8 @@ def client(request, tmp_path, monkeypatch):
             con.execute(f"DROP TABLE IF EXISTS {t} CASCADE")
         con.commit()
         db._pg_ready.clear()
+    from app import auth
+    auth._fails.clear()  # the login-attempt limit must not leak from one test into the next
     from app.main import app
     return TestClient(app)
 
@@ -593,7 +595,7 @@ def test_admin_page_is_a_public_shell_with_no_secrets(split, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "AIza-never-in-html")
     r = split.get("/admin")
     assert r.status_code == 200 and "AIza-never-in-html" not in r.text and "Admin" in r.text
-    assert "Admin &amp; keys" not in split.get("/").text       # keys UI left the dashboard
+    assert "Admin &amp; keys" not in split.get("/").text and "/admin" not in split.get("/").text
 
 
 def test_passwords_must_differ_and_saving_admin_key_keeps_you_signed_in(admin):
@@ -602,3 +604,53 @@ def test_passwords_must_differ_and_saving_admin_key_keeps_you_signed_in(admin):
     admin.headers["x-api-key"] = "apikey-is-this"
     bad = admin.put("/api/admin/settings", json={"values": {"API_KEY": "apikey-is-this"}})
     assert bad.status_code == 422 and "different" in bad.json()["detail"]
+
+
+# ---------------- Admin as its own deployment (APP_MODE) ----------------
+
+def test_site_deployment_has_no_admin_at_all(split, monkeypatch):
+    monkeypatch.setenv("APP_MODE", "site")
+    for h in ({"x-api-key": "adminkey9999"}, {"x-api-key": "teamkey1234"}, {}):
+        for method, url in (("get", "/admin"), ("get", "/api/admin/settings"), ("get", "/api/social"),
+                            ("get", "/auth/google/login"), ("delete", "/api/gmail/accounts/a@b.com"),
+                            ("put", "/api/admin/settings")):
+            r = getattr(split, method)(url, headers=h, follow_redirects=False)
+            assert r.status_code == 404, (url, h)          # not even a login prompt
+    assert split.get("/api/leads", headers={"x-api-key": "teamkey1234"}).status_code == 200
+    assert "Admin &amp; keys" not in split.get("/").text and "Leads" in split.get("/").text
+
+
+def test_admin_deployment_serves_only_admin(split, monkeypatch):
+    monkeypatch.setenv("APP_MODE", "admin")
+    boss, team = {"x-api-key": "adminkey9999"}, {"x-api-key": "teamkey1234"}
+    page = split.get("/")
+    assert page.status_code == 200 and "Admin" in page.text and "Leads" not in page.text
+    assert split.get("/api/admin/settings", headers=boss).status_code == 200
+    assert split.get("/api/admin/settings", headers=team).status_code == 401   # team password is useless here
+    assert split.get("/api/admin/settings").status_code == 401
+    for url in ("/api/leads", "/api/drafts", "/api/stats", "/api/cron/scout", "/gpt/openapi.json"):
+        assert split.get(url, headers=boss).status_code == 404, url          # not even for the admin
+    assert split.post("/api/login", json={"key": "teamkey1234"}).status_code == 401
+    assert split.post("/api/login", json={"key": "adminkey9999"}).json()["role"] == "admin"
+    assert split.get("/healthz").status_code == 200
+
+
+def test_admin_deployment_without_admin_key_is_locked(client, monkeypatch):
+    from app import settings
+    for k in settings.FIELDS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("APP_MODE", "admin")
+    assert client.get("/api/admin/settings").status_code == 401   # fails closed, never open
+    assert client.put("/api/admin/settings", json={"values": {"GEMINI_API_KEY": "x" * 12}}).status_code == 401
+
+
+def test_keys_saved_on_admin_site_reach_the_main_site_through_the_database(split, monkeypatch):
+    import os
+    from app import settings
+    monkeypatch.setenv("APP_MODE", "admin")
+    split.put("/api/admin/settings", headers={"x-api-key": "adminkey9999"},
+              json={"values": {"GEMINI_API_KEY": "AIza-shared-1234"}})
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False); settings._ORIG.clear(); settings._last_load = 0
+    monkeypatch.setenv("APP_MODE", "site")       # the other deployment, same database
+    assert split.get("/api/system", headers={"x-api-key": "teamkey1234"}).json()["llm"] == "gemini"
+    assert os.environ["GEMINI_API_KEY"] == "AIza-shared-1234"

@@ -52,6 +52,8 @@ app = FastAPI(title="NeoForge Technologies", lifespan=lifespan,
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
+    if auth.not_served(request.method, path):
+        return JSONResponse({"detail": "Not found"}, 404)
     if path != "/healthz":
         await asyncio.to_thread(settings.ensure_loaded)  # keys saved on the Admin page, shared across instances
     if not auth.enabled() or auth.is_public(path):
@@ -132,7 +134,8 @@ class RunRequest(BaseModel):
 
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
+    page = "admin.html" if auth.mode() == "admin" else "index.html"
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", page))
 
 
 @app.get("/admin", include_in_schema=False)
@@ -412,7 +415,7 @@ def system():
     snd = llm.sender()
     return {"auth_enabled": auth.enabled(), "gpt_key_set": bool(auth.gpt_key()),
             "admin_key_set": bool(auth.admin_key()), "admin_password_set": bool(auth.admin_pw()),
-            "role": auth.role_var.get(), "company": snd["company"], "llm": llm.provider() if llm.enabled() else None,
+            "role": auth.role_var.get(), "mode": auth.mode(), "company": snd["company"], "llm": llm.provider() if llm.enabled() else None,
             "gmail": gmail_auth.accounts(), "oauth_configured": gmail_auth.oauth_configured(),
             "maps": PlacesScout().configured(), "sender_ready": bool(snd["name"] and snd["address"]),
             "scouts": {n: s.configured() for n, s in SCOUTS.items()}}

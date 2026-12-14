@@ -54,7 +54,7 @@ body{display:block}main{margin:0 auto}
   <div class="row" style="justify-content:space-between;margin-bottom:6px">
     <div class="brand" style="padding:0"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#ff7a1a"/><path d="M9 25V9h4l8 10V9h4v16h-4L13 15v10z" fill="#fff"/></svg>
       <div><b style="color:var(--ink)">NeoForge Technologies</b><small>Admin</small></div></div>
-    <div class="row"><a href="/">&larr; Dashboard</a><button class="s" onclick="logout()">Sign out</button></div>
+    <div class="row"><a href="/" id="back">&larr; Dashboard</a><button class="s" onclick="logout()">Sign out</button></div>
   </div>
   <section id="v-admin">
     <h2>Admin &amp; keys</h2><p class="sub">Add or change every key here. Nothing to edit in files. Saved keys are applied immediately and are never shown again in full.</p>
@@ -94,7 +94,7 @@ let adminShown=true;
 const SOCIAL_NOTE={};
 async function admin(){
   let j,soc=[];
-  let sys={};try{j=await api('/api/admin/settings');soc=await api('/api/social');sys=await api('/api/system')}
+  let sys={};try{j=await api('/api/admin/settings');soc=await api('/api/social');sys=await api('/api/system');if(sys.mode==='admin')$('#back').remove()}
   catch(e){$('#adminNote').innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(e.message)}</div>`;$('#adminSocial').innerHTML=$('#adminCore').innerHTML='';return}
   soc.forEach(c=>SOCIAL_NOTE[c.name]=c);
   $('#adminNote').innerHTML=(j.auth_enabled&&!sys.admin_password_set?'<div class="card" style="border-color:var(--warn);margin-bottom:10px">Your dashboard password currently also opens this Admin page. Set an <b>Admin password</b> under Access keys so people you give the dashboard to can never see or change keys.</div>':'')+(j.auth_enabled?'':'<div class="card" style="border-color:var(--warn);margin-bottom:10px">No dashboard password is set. This works only on this computer. Set <b>Dashboard password</b> below before you put the platform on the internet.</div>');
