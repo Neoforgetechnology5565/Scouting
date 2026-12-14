@@ -40,6 +40,34 @@ _fails: dict[str, deque] = defaultdict(deque)
 MAX_FAILS, WINDOW = 10, 60.0
 
 
+def mode() -> str:
+    """APP_MODE: "all" (default: one site), "site" (no Admin at all) or "admin" (Admin only)."""
+    m = os.getenv("APP_MODE", "all").strip().lower()
+    return m if m in ("site", "admin") else "all"
+
+
+# What each split deployment serves. Anything else is a 404 there, before any login check.
+ADMIN_ONLY_PATHS = [
+    ("*", r"/admin"), ("*", r"/api/admin/.*"), ("*", r"/api/social"),
+    ("*", r"/auth/google/(login|callback)"), ("*", r"/api/gmail/accounts(/.*)?"),
+]
+ADMIN_SITE_PATHS = [  # the Admin deployment serves only these
+    ("*", r"/"), ("*", r"/healthz"), ("*", r"/api/login"), ("*", r"/api/logout"),
+    ("GET", r"/api/system"), *ADMIN_ONLY_PATHS,
+]
+
+
+def not_served(method: str, path: str) -> bool:
+    """True if this deployment must answer 404 for the request (APP_MODE split)."""
+    path = path.rstrip("/") or "/"
+    hit = lambda rules: any(m in ("*", method) and re.fullmatch(p, path) for m, p in rules)
+    if mode() == "site":
+        return hit(ADMIN_ONLY_PATHS)
+    if mode() == "admin":
+        return not hit(ADMIN_SITE_PATHS)
+    return False
+
+
 def admin_key() -> str:
     """The dashboard password (API_KEY)."""
     return os.getenv("API_KEY", "")
@@ -55,7 +83,7 @@ def gpt_key() -> str:
 
 
 def enabled() -> bool:
-    return bool(admin_key() or gpt_key() or admin_pw())
+    return bool(admin_key() or gpt_key() or admin_pw()) or mode() == "admin"  # Admin site never runs open
 
 
 def role_for(token: str | None) -> str | None:
@@ -63,6 +91,8 @@ def role_for(token: str | None) -> str | None:
         return None
     if admin_pw() and secrets.compare_digest(token, admin_pw()):
         return "admin"
+    if mode() == "admin":
+        return None  # only the admin password opens the Admin site
     if admin_key() and secrets.compare_digest(token, admin_key()):
         return "staff" if admin_pw() else "admin"
     if gpt_key() and secrets.compare_digest(token, gpt_key()):

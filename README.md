@@ -116,3 +116,16 @@ Admin lives at its own address, **`/admin`**, and is no longer part of the dashb
 - `API_KEY` then opens only the dashboard (leads, search, outreach). Give this one to your team.
 - If `ADMIN_KEY` is not set, `API_KEY` is still the admin key (single-password setup). Set it under Admin → Access keys, or as an environment variable.
 - The three passwords (`ADMIN_KEY`, `API_KEY`, `GPT_API_KEY`) must all be different.
+
+## Admin as its own site (second Vercel project)
+The same repo can run as two separate deployments that share one database. Set `APP_MODE` on each:
+
+| Deployment | `APP_MODE` | Serves | Needs |
+|---|---|---|---|
+| Website / dashboard | `site` | Leads, search, outreach. **Admin does not exist here** (404). | `DATABASE_URL`, `API_KEY`, `CRON_SECRET` |
+| Admin | `admin` | Admin only (keys, Gmail, social). Leads and the API are 404. | the **same** `DATABASE_URL`, `ADMIN_KEY` |
+
+- Keys saved on the Admin site go into the shared database; the website picks them up within about 15 seconds.
+- On the Admin site only `ADMIN_KEY` signs in. The dashboard password does nothing there, and without `ADMIN_KEY` it refuses everyone.
+- Gmail: set `GOOGLE_OAUTH_REDIRECT_URI` to `https://<your-admin-address>/auth/google/callback` (Admin handles the connect flow).
+- Leaving `APP_MODE` unset keeps the single-site behaviour.
